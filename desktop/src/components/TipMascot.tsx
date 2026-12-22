@@ -19,7 +19,8 @@ export type TipPose = keyof typeof POSES;
 export function TipMascot({ pose, size = 96, className = "" }: { pose: TipPose; size?: number; className?: string }) {
   return (
     <span key={pose} className={`tip tip-drop shrink-0 ${className}`} style={{ width: size, height: size }}>
-      <img src={POSES[pose]} alt="" width={size} height={size} draggable={false} />
+      {/* String(): the web app's type check reads these imports as Next images. */}
+      <img src={String(POSES[pose])} alt="" width={size} height={size} draggable={false} />
     </span>
   );
 }
