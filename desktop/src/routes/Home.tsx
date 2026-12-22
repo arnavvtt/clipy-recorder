@@ -11,7 +11,7 @@ import { SelectDesktopSheet } from "../components/recorder/SelectDesktopSheet";
 import { UploadToClipy } from "../components/UploadToClipy";
 import { DEFAULT_CAMERA_LOOK } from "../lib/cameraLook";
 import { normalizeWebcamAppearance } from "../lib/cameraView";
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { open } from "@tauri-apps/plugin-shell";
 import { useTranslations } from "use-intl";
 import { listen } from "@tauri-apps/api/event";
@@ -126,7 +126,8 @@ import {
 import { preferredWebcamDeviceId } from "../lib/webcamDevices";
 import { DEFAULT_WEBCAM_SHAPE, DEFAULT_WEBCAM_SIZE } from "../lib/webcamAppearance";
 import { byPlatform, deviceName, isLinux, isMacOS, isWindows, usesCtrlShortcuts } from "../lib/platform";
-import { applyRecorderGlass, clearRecorderGlass, recorderLook, setRecorderLookAttribute } from "../lib/recorderLook";
+import { applyRecorderGlass, clearRecorderGlass, recorderLook, switchRecorderLook } from "../lib/recorderLook";
+import { TipMascot, type TipPose } from "../components/TipMascot";
 import { ClipyWordmark } from "../components/ClipyWordmark";
 import ProGateCard from "./ProGateCard";
 import { UpgradeBanner, upgradeUrl } from "../components/UpgradePrompt";
@@ -530,13 +531,36 @@ function SetupCard({ onOpen }: { onOpen: () => void }) {
   const t = useDesktopT();
   return (
     <div className="flex flex-col gap-3 pt-1">
-      <div className="rounded-2xl bg-row p-4">
+      <div className="flex flex-col items-center rounded-2xl border border-subtle bg-surface p-4 text-center shadow-raise">
+        <TipMascot pose="hi" size={104} className="mb-2" />
         <p className="text-[16px] font-semibold text-ink-text">{t("home.setupCard.title")}</p>
         <p className="mt-1 text-[13px] leading-snug text-ink-secondary">
           {t("home.setupCard.body")}
         </p>
       </div>
       <PrimaryButton onClick={onOpen}>{t("home.setupCard.open")}</PrimaryButton>
+    </div>
+  );
+}
+
+/** How far each sound ring opens around Tip at full level, and how strong it is. */
+const SOUND_RINGS = [
+  { s: 0.38, o: 0.7 },
+  { s: 0.72, o: 0.45 },
+  { s: 1.06, o: 0.25 },
+];
+
+/** Tip in the space the controls leave free. Decoration only. */
+function TipStage({ pose, rings = false, center = false }: { pose: TipPose; rings?: boolean; center?: boolean }) {
+  return (
+    <div className={`clipy-stage ${center ? "clipy-stage-center" : ""}`} aria-hidden="true">
+      <div className="clipy-stage-in">
+        {rings &&
+          SOUND_RINGS.map((ring) => (
+            <span key={ring.s} className="clipy-ring" style={{ "--ring-s": ring.s, "--ring-o": ring.o } as CSSProperties} />
+          ))}
+        <TipMascot pose={pose} size={128} />
+      </div>
     </div>
   );
 }
@@ -586,7 +610,7 @@ function AccessPopover({
       ref={ref}
       role="menu"
       aria-label={tr("home.access.title")}
-      className="absolute bottom-full right-0 z-50 mb-2 w-[236px] rounded-2xl bg-surface px-2 pb-2 pt-3 shadow-pop animate-pop-in"
+      className="absolute bottom-full right-0 z-50 mb-2 w-[236px] rounded-2xl border border-subtle bg-surface px-2 pb-2 pt-3 shadow-pop animate-pop-in"
     >
       <p className="px-3 pb-2 text-[16px] font-bold text-ink-text">{tr("home.access.title")}</p>
       {ACCESS_OPTIONS.map((option) => {
@@ -630,10 +654,10 @@ function StripButton({
       aria-pressed={active}
       aria-label={marked ? t("home.strip.customized", { label }) : undefined}
       onClick={onClick}
-      className={`relative flex min-w-0 max-w-[84px] flex-1 basis-0 flex-col items-center gap-1 rounded-xl py-1 text-ink-text transition-colors hover:bg-row ${active ? "bg-row" : ""}`}
+      className={`relative flex min-w-0 max-w-[84px] flex-1 basis-0 flex-col items-center gap-1 rounded-xl py-1 text-ink-text clipy-press hover:bg-row ${active ? "bg-row" : ""}`}
     >
       <span className="relative">
-        <Icon name={icon} size={26} />
+        <Icon name={icon} size={23} />
         {marked && <span aria-hidden className="absolute -right-1.5 -top-1 h-2.5 w-2.5 rounded-full bg-flash-500" />}
       </span>
       <span className="w-full text-center text-[12px] leading-tight text-ink-secondary">{label}</span>
@@ -687,7 +711,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
   // Day and night glass: the sheet follows the destination, light for Cloud
   // and dark for Local AI. The macOS blur behind it is applied once.
   useEffect(() => {
-    setRecorderLookAttribute(document.documentElement, recorderLook(recordingMode));
+    switchRecorderLook(recorderLook(recordingMode));
     void applyRecorderGlass();
   }, [recordingMode]);
   useEffect(() => () => clearRecorderGlass(), []);
@@ -2812,10 +2836,14 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
 
     const onScreen = shell.style.height;
     shell.style.height = `${POPOVER_AUTHORED_HEIGHT}px`;
+    // Ask for Tip's space too (styles/motion.css). When the screen is too
+    // small to give it, the stage shrinks away and the controls keep theirs.
+    shell.dataset.measuring = "";
     // Reading scrollHeight forces the reflow the measurement needs. Nothing
     // paints between the two writes, so the baseline is never shown.
     const overflow = Math.max(0, column.scrollHeight - column.clientHeight);
     shell.style.height = onScreen;
+    delete shell.dataset.measuring;
 
     const wanted = Math.ceil(
       Math.min(POPOVER_AUTHORED_HEIGHT + overflow, POPOVER_MAX_AUTHORED_HEIGHT),
@@ -3004,15 +3032,17 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Tip keeps out of the way of anything that went wrong.
+  const showTip =
+    !error && !sourcesError && !webcamError && !micCheckError && !diskSpaceNotice &&
+    localJob?.stage !== "failed" && recoverableRecordings.length === 0;
+
   return (
     <main
       ref={shellRef}
       className="popover-shell relative flex h-full min-h-0 flex-col overflow-hidden text-ink-text"
+      style={{ "--mic": audioOptions.includeMic ? idleMicLevel : 0 } as CSSProperties}
     >
-      <div className="pointer-events-none absolute inset-0 overflow-hidden" aria-hidden>
-        <div className="app-grid" />
-      </div>
-
       {/* z-30 beats the content column and footer (both z-10). `relative
           z-*` makes this header its own stacking context, so the menu's
           z-50 is scoped to it — at an equal z-10 the later-in-DOM content
@@ -3026,12 +3056,17 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
           onClick={() => void open(CLIPY_HOME_URL).catch((err) => setError(String(err)))}
           title={openHomeLabel}
           aria-label={openHomeLabel}
-          className="flex h-9 items-center justify-center rounded-xl px-1 text-ink-text transition-transform hover:scale-105"
+          className="clipy-press flex h-9 items-center justify-center rounded-xl px-1 text-ink-text"
         >
           <ClipyWordmark size={18} />
         </button>
         {phase === "idle" && captureSetupComplete ? (
-          <div className="flex rounded-2xl bg-row p-1" role="tablist" aria-label={t("home.captureMode")}>
+          <div className="relative flex rounded-2xl bg-row p-1" role="tablist" aria-label={t("home.captureMode")}>
+            <span
+              aria-hidden="true"
+              className="clipy-thumb left-1 top-1 h-9 w-12 rounded-xl"
+              style={{ transform: `translateX(${["video", "screenshot", "transcribe"].indexOf(captureMode) * 100}%)` }}
+            />
             {(
               [
                 { value: "video", icon: "video", label: t("home.recordVideo") },
@@ -3050,8 +3085,8 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
                 aria-label={m.label}
                 title={m.label}
                 onClick={() => setCaptureMode(m.value)}
-                className={`flex h-9 w-12 items-center justify-center rounded-xl text-ink-text transition-all ${
-                  captureMode === m.value ? "bg-surface shadow-pop" : "opacity-60 hover:opacity-100"
+                className={`relative flex h-9 w-12 items-center justify-center rounded-xl transition-colors ${
+                  captureMode === m.value ? "text-ink-text" : "text-ink-secondary hover:text-ink-text"
                 }`}
               >
                 <Icon name={m.icon} size={22} />
@@ -3261,10 +3296,15 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
                 changes look per mode (lib/recorderLook.ts): light for Cloud,
                 dark for Local AI. */}
             {LOCAL_EDITION ? <LocalDestination /> : <div
-              className="grid min-w-0 flex-1 grid-cols-2 gap-[3px] rounded-[14px] bg-row p-[3px]"
+              className="relative grid min-w-0 flex-1 grid-cols-2 rounded-[14px] bg-row p-[3px]"
               role="radiogroup"
               aria-label={t("home.destination.label")}
             >
+              <span
+                aria-hidden="true"
+                className="clipy-thumb inset-y-[3px] left-[3px] w-[calc(50%-3px)] rounded-[11px]"
+                style={{ transform: `translateX(${recordingMode === "local" ? 100 : 0}%)` }}
+              />
               {(
                 [
                   { value: "instant", label: t("home.destination.cloud"), short: t("home.destination.cloudShort"), icon: "cloudUpload", hint: t("home.destination.cloudHint") },
@@ -3284,8 +3324,8 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
                       setRecordingMode(mode.value);
                       activeRecordingModeRef.current = mode.value;
                     }}
-                    className={`flex min-w-0 items-center gap-2 rounded-[11px] px-2.5 py-1.5 text-left transition-all ${
-                      selected ? "bg-surface text-ink-text shadow-pop" : "text-ink-secondary hover:text-ink-text"
+                    className={`relative flex min-w-0 items-center gap-2 rounded-[11px] px-2.5 py-1.5 text-left transition-colors ${
+                      selected ? "text-ink-text" : "text-ink-secondary hover:text-ink-text"
                     }`}
                   >
                     <Icon name={mode.icon} size={17} className={`shrink-0 ${selected ? "text-flash-500" : ""}`} />
@@ -3343,9 +3383,11 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
                   type="button"
                   onClick={() => void takeScreenshot(option.value)}
                   disabled={shotBusy}
-                  className="flex h-12 w-full items-center gap-3 rounded-2xl bg-row px-3.5 text-left transition-colors hover:bg-row-hover disabled:opacity-60"
+                  className="clipy-press flex min-h-[56px] w-full items-center gap-2.5 rounded-2xl border border-subtle bg-surface px-2.5 text-left shadow-raise hover:border-strong disabled:opacity-60"
                 >
-                  <Icon name={option.icon} size={20} className="shrink-0 text-ink-text" />
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-row text-ink-text">
+                    <Icon name={option.icon} size={20} />
+                  </span>
                   <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-ink-text">
                     {busy ? t("home.shot.capturing") : option.label}
                   </span>
@@ -3354,7 +3396,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
                       {caps.map((cap, i) => (
                         <kbd
                           key={`${cap}-${i}`}
-                          className="inline-flex h-6 min-w-[22px] items-center justify-center rounded-md border border-strong bg-surface px-1 font-sans text-[11px] font-semibold text-ink-secondary"
+                          className="inline-flex h-6 min-w-[22px] items-center justify-center rounded-md border border-subtle bg-row px-1 font-sans text-[11px] font-semibold text-ink-secondary"
                         >
                           {cap}
                         </kbd>
@@ -3386,12 +3428,16 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
           </div>
         )}
 
+        {phase === "idle" && captureSetupComplete && !gated && captureMode === "screenshot" && !error && (
+          <TipStage pose={lastShot ? "yay" : "search"} center />
+        )}
+
         {phase === "idle" && captureSetupComplete && captureMode === "transcribe" && (
           <TranscribePanel onLayoutChange={scheduleFit} />
         )}
 
         {phase === "idle" && !gated && captureMode === "video" && (
-          <div className="flex flex-col gap-2 px-4 pb-2 pt-1">
+          <div className="clipy-arrive flex flex-1 flex-col gap-2 px-4 pb-2 pt-1">
             <div className="relative">
               <Row
                 icon={sourceChoice === "camera" ? "camera" : sourceChoice === "window" ? "window" : sourceChoice === "area" ? "region" : "monitor"}
@@ -3503,7 +3549,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
                 }
               >
                 {audioOptions.includeMic && (
-                  <div className="clipy-water" style={{ height: `${Math.round(8 + idleMicLevel * 92)}%` }} aria-hidden />
+                  <div className="clipy-water" aria-hidden />
                 )}
               </Row>
               <Menu<string>
@@ -3523,8 +3569,12 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
             )}
             {micCheckError && <p className="px-1 text-[12px] leading-snug text-flash-600">{micCheckError}</p>}
 
-            <div className="pt-1">
+            {showTip && (
+              <TipStage pose={localJobActive ? "watch" : localJob?.stage === "ready" ? "yay" : "record"} rings={audioOptions.includeMic} />
+            )}
+            <div>
               <PrimaryButton
+                start
                 onClick={() => void handleConfirmAndStart()}
                 disabled={(cameraOnly ? !webcamDeviceId : !pendingSelection) || micChecking || webcamBusy || startingRecording || localStartBlocked}
               >
@@ -3532,7 +3582,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
               </PrimaryButton>
             </div>
             {(!localJob || localJob.stage === "recording") && (
-              <p className="flex items-center justify-center gap-1.5 px-1 pt-2 text-[11px] text-ink-secondary">
+              <p className="flex items-center justify-center gap-1.5 px-1 text-[11px] text-ink-secondary">
                 <Icon name={recordingMode === "local" ? "lock" : "cloudUpload"} size={12} className="shrink-0" />
                 {recordingMode === "local"
                   ? t("home.videoStays", { device: deviceName })
@@ -3540,7 +3590,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
               </p>
             )}
             {localJob && localJob.stage !== "recording" && (
-              <div className="flex items-center gap-2 px-1 pt-2">
+              <div className="flex items-center gap-2 px-1">
                 {localJobActive ? (
                   <span
                     className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-subtle border-t-flash-500"
@@ -3615,7 +3665,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
               onPointerDown={handleStopPointerDown}
               onKeyDown={handleStopKeyDown}
               disabled={busy}
-              className="relative mt-1 inline-flex w-full items-center justify-center gap-2 overflow-hidden rounded-full bg-flash-500 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-flash-600 disabled:cursor-not-allowed disabled:opacity-70"
+              className="relative mt-1 inline-flex w-full items-center justify-center gap-2 overflow-hidden rounded-2xl bg-flash-500 px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-flash-600 disabled:cursor-not-allowed disabled:opacity-70"
             >
               <span className="relative h-3 w-3 rounded-[3px] bg-white" aria-hidden />
               <span className="relative">
@@ -3644,6 +3694,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
 
         {phase === "uploading" && (
           <section className="flex flex-1 flex-col items-center justify-center gap-3 p-7 text-center">
+            {upload?.status !== "failed" && <TipMascot pose="watch" size={120} />}
             <div
               className="upload-ring"
               style={{
@@ -3658,8 +3709,8 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
             </p>
             <div className="upload-track h-1.5 w-48 overflow-hidden rounded-full bg-row-hover">
               <div
-                className="upload-fill h-full transition-[width] duration-200"
-                style={{ width: `${uploadPercent}%` }}
+                className="upload-fill h-full w-full origin-left rounded-full transition-transform duration-300 ease-out"
+                style={{ transform: `scaleX(${uploadPercent / 100})` }}
               />
             </div>
             <p className="text-xs tabular-nums text-ink-secondary">
@@ -3767,7 +3818,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
       {toast && (
         // z-[60] keeps the toast above every in-window layer (picker and
         // settings sit at z-50) — "You're up to date" was getting buried.
-        <div className="pointer-events-none fixed bottom-4 left-1/2 z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-md bg-row px-3 py-1.5 text-center text-xs text-ink-text shadow-lg [overflow-wrap:anywhere]">
+        <div className="pointer-events-none fixed bottom-4 left-1/2 z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-full border border-subtle bg-surface px-3.5 py-2 text-center text-xs text-ink-text shadow-lg [overflow-wrap:anywhere]">
           {toast}
         </div>
       )}
@@ -3785,7 +3836,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
           // overflowed that cap, and the card spilled past the panel edge.
           // Pinned to both insets with the buttons on their own row, the
           // width comes from the panel and the long version string wraps.
-          <div className="absolute bottom-3 left-3 right-3 z-[55] flex flex-col gap-2 rounded-xl border border-subtle bg-row p-3 shadow-lg">
+          <div className="absolute bottom-3 left-3 right-3 z-[55] flex flex-col gap-2 rounded-2xl border border-subtle bg-surface p-3 shadow-pop">
             <p className="text-[11px] leading-snug text-ink-secondary [overflow-wrap:anywhere]">
               {t("home.updateReady", { version: readyUpdateVersion })}
             </p>
@@ -3869,7 +3920,8 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
         <div className="clipy-sheet">
           <ScreenHeader title={t("home.selectWindow")} onBack={() => void cancelWindowPicker().catch(() => {})} />
           <div className="px-4 pb-4 pt-1">
-            <div className="rounded-2xl border border-subtle px-4 py-5 text-center">
+            <div className="flex flex-col items-center rounded-2xl border border-subtle bg-surface px-4 py-5 text-center shadow-raise">
+              <TipMascot pose="search" size={112} className="mb-2" />
               <p className="text-[15px] font-medium text-ink-text">{t("home.hoverToSelect")}</p>
               <p className="mt-2 text-[13px] text-ink-secondary">
                 {tHome.rich("escToCancel", {

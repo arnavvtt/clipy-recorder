@@ -4,6 +4,7 @@ import App from "./App";
 // Brand font — Gabarito carries display + UI everywhere (design-system §4).
 // Bundled locally; a desktop app must not fetch fonts from a CDN.
 import "@fontsource-variable/gabarito";
+import "./styles/motion.css";
 import "./styles.css";
 import { applyPlatformAttribute } from "./lib/platform";
 import { DesktopIntl } from "./lib/i18n";

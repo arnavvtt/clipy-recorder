@@ -182,7 +182,7 @@ export function OnOffPill({
         e.stopPropagation();
         onClick();
       }}
-      className={`shrink-0 rounded-lg px-3.5 py-1.5 text-sm font-semibold transition-colors ${
+      className={`clipy-press shrink-0 rounded-full px-3 py-1.5 text-[13px] font-semibold leading-none ${
         on ? "bg-emerald-700 text-white hover:bg-emerald-800" : "bg-stone-500 text-white hover:bg-ink-600"
       } disabled:opacity-50`}
     >
@@ -191,7 +191,7 @@ export function OnOffPill({
   );
 }
 
-/** Grey capsule row: icon, label, trailing control. */
+/** Card row: icon tile, label, trailing control. */
 export function Row({
   icon,
   label,
@@ -225,16 +225,16 @@ export function Row({
         }
       }}
       title={title}
-      className={`relative flex w-full items-center gap-3 overflow-hidden rounded-2xl bg-row px-4 text-left transition-colors ${
-        onClick ? "cursor-pointer hover:bg-row-hover" : ""
+      className={`relative flex w-full items-center gap-2.5 overflow-hidden rounded-2xl border border-subtle bg-surface px-2.5 text-left shadow-raise ${
+        onClick ? "clipy-press cursor-pointer hover:border-strong" : ""
       } ${className}`}
-      style={{ minHeight: 60 }}
+      style={{ minHeight: 52 }}
     >
       {children}
-      <span className="relative z-10 shrink-0 text-ink-text">
-        <Icon name={icon} size={24} />
+      <span className="relative z-10 flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-row text-ink-text">
+        <Icon name={icon} size={20} />
       </span>
-      <span className="relative z-10 min-w-0 flex-1 truncate text-[17px] font-semibold text-ink-text">{label}</span>
+      <span className="relative z-10 min-w-0 flex-1 truncate text-[15.5px] font-semibold text-ink-text">{label}</span>
       {trailing && <span className="relative z-10 shrink-0">{trailing}</span>}
     </div>
   );
@@ -271,7 +271,7 @@ export function Switch({
       } disabled:opacity-50 aria-disabled:opacity-50`}
     >
       <span
-        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${
+        className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ease-[cubic-bezier(0.34,1.56,0.64,1)] motion-reduce:transition-none ${
           checked ? "translate-x-[22px]" : "translate-x-0.5"
         }`}
       />
@@ -333,7 +333,7 @@ export function ScreenHeader({ title, onBack, trailing }: { title: string; onBac
         type="button"
         onClick={onBack}
         aria-label={t("back")}
-        className="flex h-9 w-9 items-center justify-center rounded-full text-ink-text hover:bg-row"
+        className="clipy-press flex h-9 w-9 items-center justify-center rounded-full text-ink-text hover:bg-row"
       >
         <Icon name="chevronLeft" size={22} />
       </button>
@@ -355,7 +355,7 @@ export function tabKeyTarget(key: string, i: number, count: number, orientation:
   }
 }
 
-/** Underlined tabs with a sliding indicator (the Effects / Settings tabs). */
+/** The Effects / Settings tabs: a segmented control whose raised half slides. */
 export function Tabs<T extends string>({
   tabs,
   panelId,
@@ -372,7 +372,7 @@ export function Tabs<T extends string>({
   const index = Math.max(0, tabs.findIndex((t) => t.value === value));
   // Up to three tabs share the width equally. Four (Settings) are too wide
   // for equal shares at 340px, so each takes its label's width plus a gap,
-  // and the indicator is placed under the measured tab.
+  // and the raised half is placed behind the measured tab.
   const compact = tabs.length > 3;
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const [bar, setBar] = useState<{ left: number; width: number } | null>(null);
@@ -409,19 +409,27 @@ export function Tabs<T extends string>({
     return () => window.removeEventListener("resize", readOverflow);
   }, [compact, index]);
   const fade = `linear-gradient(to right, ${overflow.left ? "transparent, black 28px" : "black"}, ${overflow.right ? "black calc(100% - 28px), transparent" : "black"})`;
-  const width = 100 / tabs.length;
   return (
     <div
       ref={row}
       onScroll={compact ? readOverflow : undefined}
       style={compact && (overflow.left || overflow.right) ? { maskImage: fade, WebkitMaskImage: fade } : undefined}
-      className={`mx-5 shrink-0 border-b border-subtle ${compact ? "clipy-tab-scroll overflow-x-auto" : "relative"}`}
+      className={`mx-4 mb-1 shrink-0 rounded-[14px] bg-row p-[3px] ${compact ? "clipy-tab-scroll overflow-x-auto" : ""}`}
     >
       <div
-        className={compact ? "relative flex w-max min-w-full justify-between gap-4" : "flex"}
+        className={compact ? "relative flex w-max min-w-full" : "relative flex"}
         role="tablist"
         aria-label={label}
       >
+        <span
+          aria-hidden="true"
+          className="clipy-thumb inset-y-0 left-0 rounded-[11px]"
+          style={
+            compact
+              ? { width: bar?.width ?? 0, transform: `translateX(${bar?.left ?? 0}px)` }
+              : { width: `${100 / tabs.length}%`, transform: `translateX(${index * 100}%)` }
+          }
+        />
         {tabs.map((tab, i) => (
           <button
             key={tab.value}
@@ -442,28 +450,14 @@ export function Tabs<T extends string>({
             }}
             aria-selected={tab.value === value}
             onClick={() => onChange(tab.value)}
-            className={`${compact ? "flex-none text-[13px]" : "flex-1 text-[15px]"} whitespace-nowrap pb-3 pt-2 font-semibold transition-colors ${
+            className={`relative rounded-[11px] py-2 font-semibold transition-colors ${compact ? "flex-auto px-2.5 text-[13px]" : "min-w-0 flex-1 px-1 text-[14px]"} whitespace-nowrap ${
               tab.value === value ? "text-ink-text" : "text-ink-secondary hover:text-ink-text"
             }`}
           >
             {tab.label}
           </button>
         ))}
-        {compact && (
-          <span
-            aria-hidden="true"
-            className="absolute bottom-0 left-0 h-[3px] rounded-full bg-flash-500 transition-transform duration-200 ease-out"
-            style={{ width: bar?.width ?? 0, transform: `translateX(${bar?.left ?? 0}px)` }}
-          />
-        )}
       </div>
-      {!compact && (
-        <span
-          aria-hidden="true"
-          className="absolute bottom-[-1px] left-0 h-[3px] rounded-full bg-flash-500 transition-transform duration-200 ease-out"
-          style={{ width: `${width}%`, transform: `translateX(${index * 100}%)` }}
-        />
-      )}
     </div>
   );
 }
@@ -604,7 +598,7 @@ export function Menu<T extends string>({
       ref={ref}
       role="menu"
       aria-label={ariaLabel}
-      className="absolute left-0 right-0 top-0 z-40 max-h-[420px] overflow-y-auto rounded-2xl bg-surface py-1 shadow-pop animate-pop-in"
+      className="absolute left-0 right-0 top-0 z-40 max-h-[420px] border border-subtle overflow-y-auto rounded-2xl bg-surface py-1 shadow-pop animate-pop-in"
     >
       {primary.map(renderItem)}
       {more.length > 0 && (
@@ -666,15 +660,18 @@ export function PrimaryButton({
   onClick,
   disabled,
   tone = "brand",
+  start = false,
 }: {
   children: ReactNode;
   onClick: () => void;
   disabled?: boolean;
   tone?: "brand" | "neutral" | "danger";
+  /** The recorder's Start button: a record ring, and Tip hops as it is about to be pressed. */
+  start?: boolean;
 }) {
   const toneClass =
     tone === "brand"
-      ? "bg-flash-500 text-white hover:bg-flash-600"
+      ? "bg-flash-500 text-white shadow-action hover:bg-flash-600"
       : tone === "danger"
         ? "bg-status-error-soft text-status-error hover:bg-status-error-line/40"
         : "bg-row text-ink-text hover:bg-row-hover";
@@ -683,8 +680,9 @@ export function PrimaryButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`w-full rounded-2xl py-3.5 text-[17px] font-bold transition-colors disabled:opacity-60 ${toneClass}`}
+      className={`clipy-press flex w-full items-center justify-center gap-2 rounded-2xl px-3 py-3.5 text-[17px] font-bold disabled:opacity-60 ${start ? "clipy-start" : ""} ${toneClass}`}
     >
+      {start && <span className="clipy-rec shrink-0" aria-hidden="true" />}
       {children}
     </button>
   );

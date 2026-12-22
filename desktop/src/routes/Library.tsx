@@ -1,4 +1,5 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
+import { TipMascot } from "../components/TipMascot";
 import { open } from "@tauri-apps/plugin-shell";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -500,9 +501,7 @@ function EmptyState() {
   return (
     <div className="flex flex-1 items-center justify-center p-10">
       <div className="max-w-[420px] text-center">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-row text-ink-secondary">
-          <Icon name="library" size={28} />
-        </div>
+        <TipMascot pose="sleep" size={168} className="mx-auto" />
         <h2 className="mt-5 text-[19px] font-semibold">{t("empty.title")}</h2>
         <p className="mt-2 text-[14px] leading-relaxed text-ink-secondary">{t("empty.body", { device: deviceName })}</p>
         {!LOCAL_EDITION && (
@@ -752,7 +751,9 @@ function RecordingDetail({ row, onChanged }: { row: LocalLibraryRowDto; onChange
       )}
 
       {status === "processing" || status === "recording" ? (
-        <div className="mt-3 flex items-center gap-2.5 rounded-xl bg-row px-4 py-2.5 text-[13px] text-ink-secondary">
+        <div className="mt-3 flex items-center gap-2.5 rounded-2xl border border-subtle bg-surface px-4 py-2 text-[13px] text-ink-secondary shadow-raise">
+          {/* A take still recording can show this window: Tip waits for processing. */}
+          {status === "processing" && <TipMascot pose="watch" size={48} />}
           <span className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-subtle border-t-flash-500" aria-hidden />
           {t("processing", { device: deviceName })}
         </div>
@@ -999,7 +1000,7 @@ function ActionButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className={`inline-flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold transition-colors disabled:cursor-default disabled:opacity-45 ${
+      className={`inline-flex h-9 items-center gap-2 rounded-full px-4 text-[13px] font-semibold clipy-press disabled:cursor-default disabled:opacity-45 ${
         primary
           ? "bg-flash-500 text-white shadow-[0_6px_16px_-6px_rgba(255,77,41,0.6)] hover:bg-flash-600"
           : "border border-subtle bg-surface text-ink-text hover:bg-row"

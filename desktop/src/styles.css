@@ -71,15 +71,6 @@ body,
   animation: countdown-pop 1s ease-out forwards;
 }
 
-@keyframes grid-slide {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(28px);
-  }
-}
-
 @keyframes stage-enter {
   from {
     opacity: 0;
@@ -302,7 +293,7 @@ body,
 }
 .share-ready-shell {
   position: relative;
-  background: #ffffff;
+  background: rgb(var(--rc-sheet));
   width: 380px;
   zoom: 0.9;
 }
@@ -312,31 +303,6 @@ body,
 /* [data-os="windows"] .share-ready-shell {
   width: calc(340px / 0.9);
 } */
-
-.app-grid {
-  position: absolute;
-  inset: 0;
-  opacity: 0.16;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.055) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.055) 1px, transparent 1px);
-  background-size: 28px 28px;
-  mask-image: linear-gradient(to bottom, transparent, black 18%, black 78%, transparent);
-  animation: grid-slide 18s linear infinite;
-}
-
-.app-sweep {
-  position: absolute;
-  inset: -20% 0;
-  width: 42%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.055),
-    transparent
-  );
-  animation: sweep 8s ease-in-out infinite;
-}
 
 .home-stage {
   animation: stage-enter 420ms cubic-bezier(0.2, 0.9, 0.18, 1) both;
@@ -356,7 +322,7 @@ body,
  * opaque: a see-through window over an unblurred desktop is unreadable.
  * ------------------------------------------------------------------------ */
 :root {
-  --rc-sheet: 255 255 255;
+  --rc-sheet: 251 248 243;
   --rc-sheet-a: 1;
   --rc-overlay-a: 1;
   --rc-shell-ring: rgba(10, 13, 22, 0.08);
@@ -365,11 +331,13 @@ body,
   --rc-raised: 243 237 227;
   --rc-subtle: 230 226 218;
   --rc-strong: 208 202 190;
-  --rc-row: 242 242 244;
-  --rc-row-hover: 233 233 236;
+  --rc-row: 243 237 228;
+  --rc-row-hover: 235 228 217;
+  /* Clipy's coral, for the microphone level. */
+  --rc-water: 255 122 82;
   --rc-ink-text: 10 13 22;
   --rc-ink-secondary: 91 97 114;
-  --rc-ink-muted: 107 113 128;
+  --rc-ink-muted: 98 103 118;
   --rc-link: 47 95 208;
   --rc-link-soft: 233 239 252;
   --rc-note: 255 245 184;
@@ -431,8 +399,8 @@ body,
   --rc-overlay-a: 0.94;
   /* A little darker than the solid sheet's greys: a dark desktop behind the
      glass pulls the white tint down. */
-  --rc-ink-secondary: 80 86 102;
-  --rc-ink-muted: 88 94 110;
+  --rc-ink-secondary: 76 82 98;
+  --rc-ink-muted: 84 90 106;
   --rc-row: 10 13 22;
   --rc-row-a: 0.055;
   --rc-row-hover: 10 13 22;
@@ -531,30 +499,34 @@ body,
   to { opacity: 1; transform: translateY(0); }
 }
 /* Mic level "water": a translucent fill that rises from the bottom of the
-   row. Height is driven inline from the analyser; the wave rides on top. */
+   row with the voice (`--mic` on the shell); the wave rides on top. */
 .clipy-water {
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  background: linear-gradient(180deg, rgba(102, 143, 235, 0.42), rgba(102, 143, 235, 0.62));
-  transition: height 90ms linear;
+  top: 0;
+  background: rgb(var(--rc-water) / 0.24);
+  transform: translateY(calc((0.9 - var(--mic, 0) * 0.86) * 100%));
+  transition: transform 90ms linear;
   pointer-events: none;
 }
 .clipy-water::before {
   content: "";
   position: absolute;
-  left: -20%;
-  right: -20%;
-  top: -6px;
-  height: 12px;
-  background: radial-gradient(12px 6px at 12px 6px, rgba(102, 143, 235, 0.55) 60%, transparent 62%) repeat-x;
-  background-size: 24px 12px;
-  animation: clipy-wave 1.6s linear infinite;
+  left: 0;
+  right: -48px;
+  bottom: 100%;
+  height: 7px;
+  background: rgb(var(--rc-water) / 0.24);
+  --wave: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='7' viewBox='0 0 48 7'%3E%3Cpath d='M0 3.5C8 -1 16 -1 24 3.5S40 8 48 3.5V7H0z'/%3E%3C/svg%3E");
+  -webkit-mask: var(--wave) repeat-x;
+  mask: var(--wave) repeat-x;
+  animation: clipy-wave 2.4s linear infinite;
 }
 @keyframes clipy-wave {
   from { transform: translateX(0); }
-  to { transform: translateX(24px); }
+  to { transform: translateX(-48px); }
 }
 .clipy-note-paper {
   background:
@@ -587,6 +559,7 @@ body,
   to { opacity: 1; transform: translateX(0); }
 }
 @media (prefers-reduced-motion: reduce) {
+  .animate-slide-in, .animate-slide-back, .animate-pop-in, .animate-fade-up { animation: none; }
   .clipy-sheet, .clipy-fade-in, .clipy-water, .clipy-water::before { animation: none; transition: none; }
 }
 
@@ -674,10 +647,9 @@ body,
   outline: none;
 }
 
+/* Nothing moves while a take runs: this screen can be in the picture. */
 .recording-live {
-  animation:
-    stage-enter 420ms cubic-bezier(0.2, 0.9, 0.18, 1) both,
-    live-shadow 1.8s ease-in-out infinite;
+  animation: none;
 }
 
 .clipy-mark-motion {
@@ -1474,7 +1446,6 @@ a.cursor-target-zone {
   height: 12px;
   border-radius: 9999px;
   background: linear-gradient(90deg, #ff4d29, #ffb8a6);
-  box-shadow: 0 6px 16px rgba(255, 77, 41, 0.18);
 }
 
 .processing-stack span:nth-child(2) {

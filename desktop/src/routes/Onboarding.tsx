@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
+import { TipMascot } from "../components/TipMascot";
 import { open } from "@tauri-apps/plugin-shell";
 import { useTranslations } from "use-intl";
 import { ClipyMark, ClipyWordmark } from "../components/ClipyWordmark";
@@ -1869,10 +1870,7 @@ function WelcomeVisual() {
           <path d="M5 3l14 7-6 2-2 6z" fill="#0a0d16" stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" />
         </svg>
         <span className="onb-click absolute left-[112px] top-[72px] h-5 w-5 rounded-full border-2 border-flash-500" />
-        <div className="absolute -bottom-4 -left-5 h-[62px] w-[62px] overflow-hidden rounded-[18px] border-[3px] border-white bg-[linear-gradient(160deg,#ffd7c8,#ff8a66)] shadow-soft">
-          <div className="absolute left-1/2 top-[13px] h-[18px] w-[18px] -translate-x-1/2 rounded-full bg-[#fff3ec]" />
-          <div className="absolute -bottom-3 left-1/2 h-[30px] w-[42px] -translate-x-1/2 rounded-full bg-[#fff3ec]" />
-        </div>
+        <TipMascot pose="hi" size={132} className="!absolute -bottom-5 -left-[92px]" />
         <div className="absolute -top-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-ink-950 px-2.5 py-1 text-[11px] font-semibold text-white shadow-soft">
           <span className="h-1.5 w-1.5 animate-record-pulse rounded-full bg-flash-500" />
           0:42
