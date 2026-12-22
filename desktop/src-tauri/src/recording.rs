@@ -1380,6 +1380,38 @@ impl RecordingController {
             }
         }
 
+        // A Windows hardware encoder whose output turned bad during the take
+        // is already retired for later takes (`encoder_health`); say so. A
+        // sealed take from one that held up is read back in the background.
+        if let Some(detail) = crate::capture_health::capture_health_for(&recording_id)
+            .and_then(|report| report.video_encoder_detail)
+            .filter(|detail| crate::encoder::self_check_wanted(detail.name))
+        {
+            let report_events = active.mode != crate::types::RecordingMode::Local;
+            if detail.retired {
+                if report_events {
+                    crate::telemetry::send(
+                        app,
+                        encoder_output_invalid_event(
+                            &recording_id,
+                            detail.name,
+                            "mid_take",
+                            detail.first_bad_output.unwrap_or("bad_output"),
+                            Some(detail.bad_output),
+                        ),
+                    );
+                }
+            } else if pump_failure.is_none() && bytes_written > 0 {
+                spawn_encoder_self_check(
+                    app.clone(),
+                    recording_id.clone(),
+                    file_path.clone(),
+                    detail.name,
+                    report_events,
+                );
+            }
+        }
+
         // A talk take plays its own stop or discard cue (`talk.rs`).
         if bytes_written > 0 && !crate::talk::take_in_progress() {
             crate::recorder_actions::play_stop_sound();
@@ -4474,6 +4506,86 @@ fn even_f64(value: f64) -> f64 {
     ((value / 2.0).round() * 2.0).max(2.0)
 }
 
+/// `recording_encoder_output_invalid`: a Windows hardware encoder whose
+/// output did not decode, at `stage` `mid_take` or `post_stop`.
+fn encoder_output_invalid_event(
+    recording_id: &str,
+    encoder: &'static str,
+    stage: &'static str,
+    error_name: &str,
+    bad_output: Option<u64>,
+) -> crate::telemetry::Event {
+    crate::telemetry::Event::new(crate::telemetry::RECORDING_ENCODER_OUTPUT_INVALID)
+        .recording(recording_id)
+        .stage(stage)
+        .maybe_error_name(Some(error_name))
+        .measure("video_encoder", Some(encoder))
+        .measure("video_bad_output", bad_output)
+        .measure(
+            "gpu_vendor",
+            crate::capture_health::gpu_adapters().map(|gpu| gpu.vendor),
+        )
+}
+
+/// Reads back the start of a sealed take from a Windows hardware encoder
+/// (`encoder::check_recorded_video`) on its own thread, so the share link
+/// and the upload never wait for it, and retires the encoder until the next
+/// update when the take does not decode.
+fn spawn_encoder_self_check<R: Runtime + 'static>(
+    app: AppHandle<R>,
+    recording_id: String,
+    path: PathBuf,
+    encoder: &'static str,
+    report_events: bool,
+) {
+    let spawned = std::thread::Builder::new()
+        .name("clipy-encoder-check".into())
+        .spawn(move || {
+            let started = Instant::now();
+            let outcome = crate::encoder::check_recorded_video(&path);
+            let elapsed_ms = started.elapsed().as_millis() as u64;
+            match &outcome {
+                crate::encoder_health::SelfCheck::Failed { reason } => {
+                    let newly_retired = crate::encoder_guard::retire_bad_output(encoder);
+                    tracing::error!(
+                        encoder,
+                        reason = %reason,
+                        newly_retired,
+                        elapsed_ms,
+                        "a finished take did not decode back; later takes skip this hardware encoder until the next update"
+                    );
+                    if report_events {
+                        crate::telemetry::send(
+                            &app,
+                            encoder_output_invalid_event(
+                                &recording_id,
+                                encoder,
+                                "post_stop",
+                                reason,
+                                None,
+                            ),
+                        );
+                    }
+                }
+                crate::encoder_health::SelfCheck::Passed { packets, frames } => tracing::info!(
+                    encoder,
+                    packets,
+                    frames,
+                    elapsed_ms,
+                    "finished take decodes back"
+                ),
+                crate::encoder_health::SelfCheck::Skipped { reason } => tracing::info!(
+                    encoder,
+                    reason,
+                    "finished take not read back"
+                ),
+            }
+        });
+    if let Err(err) = spawned {
+        tracing::warn!("could not start the finished-take check: {err}");
+    }
+}
+
 fn probe_mp4_duration_ms(path: &std::path::Path) -> Option<u64> {
     // The user-facing Studio timeline must match the finalized MP4, not
     // wall-clock stop latency. FFmpeg reports container duration in
@@ -5432,6 +5544,8 @@ async fn start_capture<R: Runtime>(
                 video_encoder: Some(encoder.video_encoder_name()),
                 video_ts_corrections: Some(encoder.video_ts_corrections()),
                 video_packets_dropped: Some(encoder.video_packets_dropped()),
+                // The Mac pump keeps reporting what it always did.
+                video_encoder_detail: None,
             },
         );
         encoder.finish().context("Mp4Encoder::finish")?;
@@ -7741,6 +7855,7 @@ async fn start_capture<R: Runtime>(
                 video_encoder: Some(encoder.video_encoder_name()),
                 video_ts_corrections: Some(encoder.video_ts_corrections()),
                 video_packets_dropped: Some(encoder.video_packets_dropped()),
+                video_encoder_detail: Some(encoder.video_report()),
             },
         );
         encoder.finish().context("Mp4Encoder::finish (Windows)")?;

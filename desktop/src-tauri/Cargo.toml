@@ -282,6 +282,8 @@ windows = { version = "0.58", features = [
     "Win32_System_LibraryLoader",
     # The user's locale, for the recommended transcription model.
     "Win32_Globalization",
+    # The GPU adapters' names for recording diagnostics (`capture_health.rs`).
+    "Win32_Graphics_Dxgi",
 ] }
 # Expired local recordings go to the Recycle Bin, as macOS sends them to the
 # Trash: recoverable, never silently gone.

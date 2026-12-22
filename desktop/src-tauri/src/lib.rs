@@ -91,6 +91,8 @@ mod debug_overlay;
 mod denoise;
 mod encoder;
 mod encoder_guard;
+mod encoder_health;
+mod h264_bitstream;
 mod recording;
 mod recording_health;
 mod recording_intent;

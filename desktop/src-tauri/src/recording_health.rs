@@ -78,7 +78,8 @@ pub fn note_video_encoder(recording_id: &str, name: &'static str) {
     *VIDEO_ENCODER.lock() = Some((recording_id.to_owned(), name));
 }
 
-fn video_encoder_for(recording_id: &str) -> Option<&'static str> {
+/// The encoder `recording_id` opened, if it is the latest take.
+pub(crate) fn video_encoder_for(recording_id: &str) -> Option<&'static str> {
     VIDEO_ENCODER
         .lock()
         .as_ref()
