@@ -36,6 +36,8 @@ tauri-build = { version = "2", features = [] }
 cc = "1"
 
 [dependencies]
+# The post-stop decode check (`encoder.rs`) and the Linux login item.
+tempfile = "3"
 tauri = { version = "2", features = ["tray-icon", "macos-private-api", "protocol-asset"] }
 tauri-plugin-shell = "2"
 tauri-plugin-deep-link = "2"
@@ -133,7 +135,6 @@ rustls-platform-verifier = "0.6"
 device_query = "4.0.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-tempfile = "3"
 # X11 displays (RandR), windows (EWMH), input and screen reads for Clipy Local
 # on Linux. Already in the graph through Tauri; MIT OR Apache-2.0.
 x11rb = { version = "0.13", features = ["randr", "xfixes", "xinput", "shm", "record", "xtest"] }
@@ -313,7 +314,6 @@ clipy-local-edition = { path = "crates/clipy-local-edition", optional = true, fe
 workspace-hack = { path = "patches/workspace-hack" }
 
 [dev-dependencies]
-tempfile = "3"
 # Tauri's mock runtime (`tauri::test`), for tests that drive Local processing
 # end to end through an app handle. A feature of the crate already here; it
 # adds no dependency.
