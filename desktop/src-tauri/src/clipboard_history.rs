@@ -1072,6 +1072,14 @@ mod platform {
             Ok(watcher)
         }
 
+        fn has_owner(&self) -> bool {
+            self.conn
+                .get_selection_owner(self.clipboard)
+                .ok()
+                .and_then(|cookie| cookie.reply().ok())
+                .is_some_and(|reply| reply.owner != x11rb::NONE)
+        }
+
         /// Whether the clipboard's owner marks the item as a password: it
         /// offers `x-kde-passwordManagerHint` among its TARGETS. `None` when
         /// the owner does not answer in time.
@@ -1124,6 +1132,11 @@ mod platform {
             Some(watcher) => watcher.is_private(),
             None => Some(false),
         }
+    }
+
+    /// Whether anything is on the clipboard at all.
+    pub fn has_owner() -> bool {
+        watcher().is_some_and(|w| w.has_owner())
     }
 
     /// The clipboard plugin reports a failed text read the same way as no
@@ -1250,6 +1263,40 @@ mod platform {
     }
 }
 
+// ---------- For `clipboard_swap` ----------
+
+pub(crate) fn change_count() -> i64 {
+    platform::change_count()
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) use platform::{has_owner, is_private};
+
+/// Keeps a Talk take's words in the history. They pass through the clipboard
+/// marked transient (`clipboard_swap`), so the watcher does not pick them up.
+pub(crate) fn record_dictated(app: &AppHandle, text: &str) {
+    if !crate::recorder_actions::is_live(app, SHORTCUT_ACTION) {
+        return;
+    }
+    if app.state::<ClipboardHistory>().record(text.to_string(), None) {
+        let _ = app.emit_to(LABEL, EVENT_CHANGED, ());
+    }
+}
+
+/// The history, newest first, for `clipboard_swap`'s live test.
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn test_history(app: &AppHandle) -> Vec<String> {
+    let history = app.state::<ClipboardHistory>();
+    let entries = history.entries.lock();
+    entries
+        .iter()
+        .map(|e| match e.image {
+            Some(_) => "[image]".to_string(),
+            None => e.text.clone(),
+        })
+        .collect()
+}
+
 // ---------- Setup and the watcher ----------
 
 pub fn is_enabled(app: &AppHandle) -> bool {
@@ -1314,10 +1361,17 @@ fn watch(app: AppHandle) {
     let mut attempts = 0;
     let mut retrying = last;
     loop {
+        crate::clipboard_swap::seen(last);
         std::thread::sleep(POLL_INTERVAL);
         let history = app.state::<ClipboardHistory>();
-        let count = platform::change_count();
+        let (count, own) = crate::clipboard_swap::observe();
         if count == last {
+            continue;
+        }
+        // A Talk paste borrowing the clipboard, or giving back what was on
+        // it: nothing the user copied.
+        if own {
+            last = count;
             continue;
         }
         if count != retrying {
@@ -1813,7 +1867,7 @@ pub(crate) fn frontmost_target() -> Option<PasteTarget> {
 }
 
 /// What `paste_text_reporting` managed to do.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PasteReport {
     /// The text reached the clipboard.
     pub clipboard_written: bool,
@@ -1821,27 +1875,38 @@ pub(crate) struct PasteReport {
     pub can_paste: bool,
     /// ⌘V / Ctrl+V was sent to the target (or to the frontmost app).
     pub keystroke_sent: bool,
+    /// The borrowed clipboard, to end with `clipboard_swap::settle`.
+    pub paste: Option<crate::clipboard_swap::Paste>,
 }
 
 /// Puts `text` on the clipboard and presses ⌘V / Ctrl+V in `target`, or in
 /// whatever is frontmost when there is none, saying which step stopped it.
-/// The text stays on the clipboard afterwards either way (nothing is
-/// restored), so a paste that did not land can still be pasted by hand.
+/// What the user had copied is saved first; the caller ends the paste with
+/// `clipboard_swap::settle`, which puts it back, or leaves the text on the
+/// clipboard when it did not land. Where Clipy cannot press keys the text is
+/// simply copied, for the user to paste.
 pub(crate) async fn paste_text_reporting(
     app: &AppHandle,
     text: &str,
     target: Option<PasteTarget>,
 ) -> PasteReport {
     let mut report = PasteReport::default();
-    if let Err(err) = app.clipboard().write_text(text.to_string()) {
-        tracing::warn!("paste text could not reach the clipboard: {err:#}");
+    report.can_paste = platform::can_paste();
+    if !report.can_paste {
+        match app.clipboard().write_text(text.to_string()) {
+            Ok(()) => report.clipboard_written = true,
+            Err(err) => tracing::warn!("paste text could not reach the clipboard: {err:#}"),
+        }
         return report;
+    }
+    match crate::clipboard_swap::begin(app, text).await {
+        Ok(paste) => report.paste = Some(paste),
+        Err(err) => {
+            tracing::warn!("paste text could not reach the clipboard: {err}");
+            return report;
+        }
     }
     report.clipboard_written = true;
-    if !platform::can_paste() {
-        return report;
-    }
-    report.can_paste = true;
     let mut activated = false;
     if let Some(target) = target {
         if !platform::is_frontmost(target) {
@@ -1874,6 +1939,7 @@ pub(crate) async fn paste_text_reporting(
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
     wait_for_modifiers_up().await;
+    crate::clipboard_swap::paste_key_next();
     report.keystroke_sent = platform::post_paste();
     report
 }

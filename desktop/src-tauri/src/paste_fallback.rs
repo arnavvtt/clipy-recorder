@@ -1,20 +1,24 @@
 //! When a Talk take's paste may not have landed, a small pop-up in the
 //! bottom-right corner shows the words with a Copy button
 //! (`src/routes/PasteFallback.tsx`), like Wispr Flow. Every take's text is
-//! also in the dictation history and stays on the clipboard, so this is a
-//! visible hint, not the only copy.
+//! also in the dictation history, and stays on the clipboard when the paste
+//! may not have landed, so this is a visible hint, not the only copy. When it
+//! did land, what the user had copied before goes back on the clipboard
+//! (`clipboard_swap`).
 //!
 //! What triggers it (`decide`, pure and tested), checked in this order:
 //! 1. The text could not be written to the clipboard.
 //! 2. Clipy may not press keys in other apps (no Accessibility), so nothing
 //!    was pasted.
 //! 3. The paste could not be sent: the app the take started over could not
-//!    be brought back to the front, or the keystroke failed.
+//!    be brought back to the front, or the keystroke failed. The same when
+//!    the app was responding and never read the text (macOS only).
 //! 4. Clipy itself was frontmost when the paste was sent, so it went into a
 //!    Clipy window or nowhere.
 //! 5. The frontmost app changed between the take starting, the key being let
 //!    go and the paste (the user moved on while the words were transcribed),
-//!    unless Accessibility confirms a text field has focus where it pasted.
+//!    unless Accessibility confirms a text field has focus where it pasted,
+//!    or the app read the text and Accessibility cannot tell.
 //!    The paste goes back to the app, and on macOS the window, the take
 //!    started in (`clipboard_history::bring_to_front`, `remember_talk_window`),
 //!    so a Show take where the user clicked elsewhere to point at something
@@ -28,7 +32,7 @@
 //! a web area: Electron apps and GPU terminals without accessibility look
 //! like this). Pasting into those usually works, and showing the pop-up on
 //! every paste into Slack or a terminal would teach people to ignore it. The
-//! text is still on the clipboard and in the Transcribe tab.
+//! text is still in the Transcribe tab.
 //!
 //! The pop-up never takes focus (`focused(false)`, `focusable(false)`), is
 //! excluded from screen capture like the clipboard picker, and hides itself
@@ -53,6 +57,7 @@
 
 #![cfg_attr(not(any(target_os = "macos", target_os = "windows")), allow(dead_code))]
 
+use crate::clipboard_swap::Taken;
 use serde::Serialize;
 
 /// What Accessibility says about the focused element of the app pasted into.
@@ -141,6 +146,8 @@ pub(crate) struct PasteSignals {
     /// the same.
     pub app_changed: bool,
     pub field: FieldCheck,
+    /// Whether the app read the text after the keystroke.
+    pub taken: Taken,
 }
 
 /// Why the pop-up is shown. The frontend words it (`pasteFallback.reasons`).
@@ -170,9 +177,14 @@ pub(crate) fn decide(s: &PasteSignals) -> Option<Reason> {
     if s.into_clipy {
         return Some(Reason::IntoClipy);
     }
-    // Brought back to the start app and a text field has focus there: it
-    // landed, wherever the user had moved to meanwhile.
-    if s.app_changed && s.field != FieldCheck::Editable {
+    if s.taken == Taken::No {
+        return Some(Reason::NotPasted);
+    }
+    // Brought back to the start app and a text field has focus there, or the
+    // app took the text: it landed, wherever the user had moved to meanwhile.
+    let landed = s.field == FieldCheck::Editable
+        || (s.field == FieldCheck::Unknown && s.taken == Taken::Yes);
+    if s.app_changed && !landed {
         return Some(Reason::AppChanged);
     }
     if s.field == FieldCheck::NotText {
@@ -404,6 +416,12 @@ mod mac {
         // on Linux (AT-SPI).
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         let field = FieldCheck::Unknown;
+        let taken = match report.paste {
+            Some(paste) if report.keystroke_sent && !into_clipy => {
+                crate::clipboard_swap::wait_until_taken(paste, pasted_into).await
+            }
+            _ => Taken::Unknown,
+        };
         let signals = PasteSignals {
             clipboard_written: report.clipboard_written,
             can_paste: report.can_paste,
@@ -411,8 +429,13 @@ mod mac {
             into_clipy,
             app_changed: target != released_in || released_in != before,
             field,
+            taken,
         };
-        if let Some(reason) = decide(&signals) {
+        let reason = decide(&signals);
+        if let Some(paste) = report.paste {
+            crate::clipboard_swap::settle(app, paste, text, reason.is_none(), taken).await;
+        }
+        if let Some(reason) = reason {
             // Nothing keeps the pop-up out of a Linux recording, so during a
             // take a notification without the words stands in for it.
             #[cfg(target_os = "linux")]
@@ -807,6 +830,7 @@ mod tests {
             into_clipy: false,
             app_changed: false,
             field: FieldCheck::Editable,
+            taken: Taken::Unknown,
         }
     }
 
@@ -894,6 +918,35 @@ mod tests {
     }
 
     #[test]
+    fn whether_the_app_read_the_text_settles_what_accessibility_cannot() {
+        // Never read: nothing was pasted, whatever has focus.
+        assert_eq!(
+            decide(&PasteSignals {
+                taken: Taken::No,
+                ..landed()
+            }),
+            Some(Reason::NotPasted)
+        );
+        // Read by a terminal or Electron app the paste went back to.
+        let back = PasteSignals {
+            app_changed: true,
+            field: FieldCheck::Unknown,
+            taken: Taken::Yes,
+            ..landed()
+        };
+        assert_eq!(decide(&back), None);
+        // A read does not make a button a text field.
+        assert_eq!(
+            decide(&PasteSignals {
+                field: FieldCheck::NotText,
+                app_changed: false,
+                ..back
+            }),
+            Some(Reason::NoTextField)
+        );
+    }
+
+    #[test]
     fn a_text_field_focused_at_release_gets_the_paste() {
         use FieldCheck::*;
         for start in [Editable, NotText, Unknown] {
@@ -938,6 +991,7 @@ mod tests {
             into_clipy: true,
             app_changed: true,
             field: FieldCheck::NotText,
+            taken: Taken::No,
         };
         assert_eq!(decide(&all), Some(Reason::ClipboardFailed));
         assert_eq!(

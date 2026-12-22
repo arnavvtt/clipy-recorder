@@ -32,6 +32,8 @@ mod keychain;
 mod login_item;
 mod notes_window;
 mod clipboard_history;
+// Saves the clipboard around a Talk paste and puts it back.
+mod clipboard_swap;
 // Every Talk take's text, kept locally for the Transcribe tab.
 mod dictation_history;
 // The Copy pop-up when a Talk take's paste may not have landed.
@@ -1003,6 +1005,7 @@ pub fn run() {
             // A clean exit: an encoder still open now did not crash.
             if let tauri::RunEvent::Exit = event {
                 encoder_guard::clean_exit();
+                clipboard_swap::on_exit(app);
             }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 if shutdown::report_exit_with_work_in_flight(app, *code) {
