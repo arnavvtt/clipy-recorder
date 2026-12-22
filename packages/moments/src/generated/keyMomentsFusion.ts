@@ -12,6 +12,7 @@ export const FUSE_BEFORE_MS = 3000;
 export const FUSE_AFTER_MS = 5000;
 export const MID_FLIGHT_MAX_SPEED_PX_S = 180;
 export const FALLBACK_MAX_SAMPLE_GAP_MS = 600;
+export const POINTER_FRAME_LAG_MS = 2000;
 export const STANDALONE_FLARE_MIN_MS = envInt('KEY_MOMENTS_STANDALONE_FLARE_MIN_MS', 400);
 export const ANNOTATION_MOMENTS_CEILING = envInt('KEY_MOMENTS_ANNOTATION_CEILING', 200);
 export const MAX_STANDALONE_FLARES = ANNOTATION_MOMENTS_CEILING;
@@ -119,7 +120,7 @@ export function resolvePointerAnchor(tMs: number, moves: readonly CursorMove[], 
         }
     }
     if (best) {
-        const atMs = best.endMs;
+        const atMs = Math.min(Math.max(tMs + POINTER_FRAME_LAG_MS, best.startMs), best.endMs);
         const norm = normalizeAt(best.x, best.y, atMs);
         if (norm) {
             return {
@@ -236,7 +237,7 @@ function flarePosition(moves: readonly CursorMove[], atMs: number): {
     return cursorPositionBefore(moves, atMs);
 }
 export function fuseMoments(input: FuseInput): FusedMoment[] {
-    const { deixis, clicks, moves, hovers, segments, durationMs, normalizeAt } = input;
+    const { clicks, deixis, moves, hovers, segments, durationMs, normalizeAt } = input;
     const clickByCue = assignClicks(deixis, clicks.filter((click) => normalizeAt(click.x, click.y, click.tMs) !== null));
     const usedClicks = new Set<number>([...clickByCue.values()].map((click) => click.tMs));
     const usedDwells = new Set<number>();
@@ -457,7 +458,7 @@ export function fuseMoments(input: FuseInput): FusedMoment[] {
         .sort((a, b) => b.endMs - b.startMs - (a.endMs - a.startMs) || a.startMs - b.startMs)
         .slice(0, hoverBudget);
     for (const dwell of standaloneHovers) {
-        const atMs = Math.min(dwell.endMs, durationMs);
+        const atMs = Math.min(dwell.startMs + POINTER_FRAME_LAG_MS, dwell.endMs, durationMs);
         const norm = normalizeAt(dwell.x, dwell.y, atMs);
         if (!norm)
             continue;

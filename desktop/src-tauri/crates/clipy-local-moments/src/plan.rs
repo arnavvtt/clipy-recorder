@@ -8,12 +8,15 @@ use crate::fusion::{self, Cue, FuseInput, FusedSource};
 use crate::input::Input;
 use crate::js;
 
-/// Spoken cues a model may return; they share the budget with clicks and rests.
-pub const SPOKEN_MOMENTS_MAX: usize = 30;
+/// Spoken moments kept, spread over the recording when there are more.
+pub const SPOKEN_MOMENTS_MAX: usize = 52;
+/// Spoken moments, clicks and pointer rests together: the spoken ones plus 8
+/// clicks and 6 rests.
+const FUSED_MOMENTS_MAX: usize = 66;
 /// Flares and drawings kept outside that budget.
 pub const GESTURE_MOMENTS_MAX: usize = 30;
 /// Most moments in one plan.
-pub const PLAN_MOMENTS_MAX: usize = 96;
+pub const PLAN_MOMENTS_MAX: usize = FUSED_MOMENTS_MAX + GESTURE_MOMENTS_MAX;
 
 /// Where a moment came from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,7 +41,8 @@ pub enum MomentSource {
 pub struct Moment {
     /// Where the moment sits on the recording clock (what the reason refers to).
     pub timestamp_ms: u64,
-    /// The instant to screenshot: a gesture's end, the click, a rest's settle point.
+    /// The instant to screenshot: a gesture's end, the click, or for a resting
+    /// pointer 2 s after the words, while it still rests.
     pub frame_at_ms: u64,
     /// Why, in one sentence (at most 1000 UTF-16 code units).
     pub reason: String,
@@ -55,7 +59,7 @@ pub struct Moment {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Planner {
     /// Rules only: nothing left the machine (or a model was configured but
-    /// never asked, because there was no transcript).
+    /// never asked, because nothing was said).
     #[serde(rename = "rules")]
     Rules,
     /// A model answered and its spoken cues are in the plan.
@@ -113,7 +117,7 @@ pub(crate) fn project(input: &Input, evidence: &Evidence, cues: &[Cue]) -> Vec<M
         flares: &evidence.flares,
         segments: &segments,
         duration_ms: duration,
-        max_moments: SPOKEN_MOMENTS_MAX,
+        max_moments: FUSED_MOMENTS_MAX,
         max_annotation_moments: GESTURE_MOMENTS_MAX,
         normalize_at: &normalize_at,
     });

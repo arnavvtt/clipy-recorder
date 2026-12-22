@@ -18,6 +18,10 @@ pub(crate) const FUSE_AFTER_MS: f64 = 5_000.0;
 const MID_FLIGHT_MAX_SPEED_PX_S: f64 = 180.0;
 /// A fallback anchor must come from a sample this close to the cue.
 const FALLBACK_MAX_SAMPLE_GAP_MS: f64 = 600.0;
+/// A resting pointer's frame is taken this long after the words, or after the
+/// rest begins for a rest nobody talked about: late enough for the pointer to
+/// arrive, early enough to still show what was said.
+const POINTER_FRAME_LAG_MS: f64 = 2_000.0;
 /// A flare shorter than this is a stray Control tap.
 const STANDALONE_FLARE_MIN_MS: f64 = 400.0;
 /// Sanity bound on gesture moments (flares and drawings).
@@ -164,7 +168,9 @@ fn resolve_pointer_anchor(
         }
     }
     if let Some(dwell) = best {
-        let at_ms = dwell.end_ms;
+        let at_ms = (t_ms + POINTER_FRAME_LAG_MS)
+            .max(dwell.start_ms)
+            .min(dwell.end_ms);
         if let Some((x, y)) = normalize_at(dwell.x, dwell.y, at_ms) {
             return Some(PointerAnchor {
                 x,
@@ -189,14 +195,14 @@ fn resolve_pointer_anchor(
 }
 
 /// Strokes grouped into one drawing, anchored at their bounding-box centre.
-struct Drawing {
-    start_ms: f64,
-    end_ms: f64,
+pub(crate) struct Drawing {
+    pub start_ms: f64,
+    pub end_ms: f64,
     x: f64,
     y: f64,
 }
 
-fn group_drawings(strokes: &[PenStroke]) -> Vec<Drawing> {
+pub(crate) fn group_drawings(strokes: &[PenStroke]) -> Vec<Drawing> {
     let mut ordered: Vec<&PenStroke> = strokes.iter().collect();
     ordered.sort_by(|a, b| cmp(a.start_ms, b.start_ms));
     let mut groups: Vec<Vec<&PenStroke>> = Vec::new();
@@ -286,8 +292,8 @@ fn flare_position(moves: &[Point], at_ms: f64) -> Option<(f64, f64)> {
 
 pub(crate) fn fuse(input: &FuseInput) -> Vec<FusedMoment> {
     let FuseInput {
-        deixis,
         clicks,
+        deixis,
         moves,
         hovers,
         segments,
@@ -518,7 +524,9 @@ pub(crate) fn fuse(input: &FuseInput) -> Vec<FusedMoment> {
     });
     standalone_hovers.truncate(hover_budget);
     for dwell in standalone_hovers {
-        let at_ms = dwell.end_ms.min(duration_ms);
+        let at_ms = (dwell.start_ms + POINTER_FRAME_LAG_MS)
+            .min(dwell.end_ms)
+            .min(duration_ms);
         let Some((x, y)) = normalize_at(dwell.x, dwell.y, at_ms) else {
             continue;
         };

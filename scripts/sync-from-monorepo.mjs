@@ -69,6 +69,7 @@ export function findForbidden(text, terms = [...FORBIDDEN, ...loadInternalTerms(
 const MOMENTS_IMPORTS = {
   "@/lib/server/momentPlanner": "./types.js",
   "@/lib/models/keyMoments": "./types.js",
+  "@/lib/server/momentIndex": "./momentIndex.js",
   "@/lib/animation-editor/drawStrokes": "./drawStrokes.js",
   // lib/elementSelector re-exports these validators from lib/browserDiagnostics,
   // which has no imports and already ships in the public extension.
@@ -221,6 +222,7 @@ function main() {
     ["queue/keyMomentsFusion.ts", "keyMomentsFusion.ts"],
     ["animation-editor/drawStrokes.ts", "drawStrokes.ts"],
     ["browserDiagnostics.ts", "browserDiagnostics.ts"],
+    ["server/momentIndex.ts", "momentIndex.ts"],
     ["server/localMomentPlan.ts", "localMomentPlan.ts"],
   ];
   for (const [src, dest] of copies) {
