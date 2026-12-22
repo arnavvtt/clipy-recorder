@@ -267,6 +267,8 @@ pub(crate) fn download_in_progress() -> bool {
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) use imp::{chosen_model, prewarm, set_idle_unload, transcribe, unload_idle, ChosenModel};
+#[cfg(target_os = "macos")]
+pub(crate) use imp::release_for_exit;
 /// Read by the official app's Clipy transcription default only.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 #[allow(unused_imports)]
@@ -761,6 +763,13 @@ mod imp {
     #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub(crate) fn unload_idle() -> bool {
         stt::unload_idle()
+    }
+
+    /// Frees the loaded CPU or Metal model for good, before the app quits,
+    /// waiting up to `timeout`. Returns whether none is left.
+    #[cfg(target_os = "macos")]
+    pub(crate) fn release_for_exit(timeout: Duration) -> bool {
+        stt::shutdown(timeout)
     }
 
     /// Boosting terms for Parakeet on the Neural Engine: the saved

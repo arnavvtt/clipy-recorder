@@ -79,6 +79,39 @@ pub fn report_exit_with_work_in_flight<R: Runtime>(app: &AppHandle<R>, code: Opt
     true
 }
 
+/// Whether the exit under way is a restart, from `ExitRequested`'s code.
+static RESTARTING: AtomicBool = AtomicBool::new(false);
+
+pub fn note_exit_code(code: Option<i32>) {
+    RESTARTING.store(code == Some(tauri::RESTART_EXIT_CODE), Ordering::SeqCst);
+}
+
+/// How long a quit waits for the speech model to be freed. A decode under way
+/// stops at once; only a model still loading takes longer.
+#[cfg(target_os = "macos")]
+const MODEL_RELEASE_BUDGET: Duration = Duration::from_secs(3);
+
+/// Frees the loaded speech model, last thing before the process exits.
+///
+/// whisper.cpp keeps its Metal device in a C++ static whose destructor aborts
+/// when a model still holds GPU memory at `exit()`, so with a model kept warm
+/// for dictation every quit ended in a crash report. When the model cannot be
+/// freed in time (it is still loading), the process ends without running
+/// those destructors; a restart keeps the normal exit, which is what starts
+/// the new process. Everything that has to be saved was saved before this.
+#[cfg(target_os = "macos")]
+pub fn release_speech_model() {
+    if crate::transcription_models::release_for_exit(MODEL_RELEASE_BUDGET) {
+        return;
+    }
+    let restarting = RESTARTING.load(Ordering::SeqCst);
+    tracing::warn!(restarting, "the speech model was still busy at quit");
+    if !restarting {
+        // SAFETY: ends the process at once; nothing runs after it.
+        unsafe { libc::_exit(0) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

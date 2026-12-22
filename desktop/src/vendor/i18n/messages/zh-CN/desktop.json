@@ -1,5 +1,9 @@
 {
   "native": {
+    "startup": {
+      "dataFolderTitle": "无法打开 Clipy",
+      "dataFolderBody": "Windows 不允许 Clipy 创建自己的文件夹：\n{path}\n\n请在安全软件中允许 Clipy，或检查该文件夹的写入权限，然后重新打开 Clipy。"
+    },
     "tray": {
       "openClipy": "打开 Clipy",
       "openRecordingsFolder": "打开录制文件夹",

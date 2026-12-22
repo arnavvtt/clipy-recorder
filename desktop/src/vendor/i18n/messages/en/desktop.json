@@ -1,5 +1,9 @@
 {
   "native": {
+    "startup": {
+      "dataFolderTitle": "Clipy could not open",
+      "dataFolderBody": "Windows did not let Clipy create its folder:\n{path}\n\nAllow Clipy in your security software, or check who can write to that folder, then open Clipy again."
+    },
     "tray": {
       "openClipy": "Open Clipy",
       "openRecordingsFolder": "Open Recordings Folder",

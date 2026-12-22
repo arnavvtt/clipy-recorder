@@ -60,6 +60,7 @@ mod avcc;
 mod mp4_avcc_repair;
 mod mp4_boxes;
 mod shutdown;
+mod startup_folder;
 mod telemetry;
 mod tray;
 mod types;
@@ -372,6 +373,13 @@ pub fn run() {
         .with(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .with(tracing_subscriber::fmt::layer())
         .init();
+
+    let context = tauri::generate_context!();
+    // Tauri would panic on this while building the first window.
+    #[cfg(target_os = "windows")]
+    if startup_folder::stop_if_refused(&context.config().identifier) {
+        return;
+    }
 
     // Loaded before the builder so plain, dependency-free state can be
     // managed up front (see the `.manage()` calls below).
@@ -995,7 +1003,7 @@ pub fn run() {
 
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Clipy desktop")
         .run(|app, event| {
             // Both quit routes land here — the tray's Quit item calls
@@ -1006,8 +1014,11 @@ pub fn run() {
             if let tauri::RunEvent::Exit = event {
                 encoder_guard::clean_exit();
                 clipboard_swap::on_exit(app);
+                #[cfg(target_os = "macos")]
+                shutdown::release_speech_model();
             }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
+                shutdown::note_exit_code(*code);
                 if shutdown::report_exit_with_work_in_flight(app, *code) {
                     api.prevent_exit();
                 } else {
