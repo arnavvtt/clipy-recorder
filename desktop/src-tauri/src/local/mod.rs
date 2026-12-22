@@ -921,6 +921,16 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, dir: PathBuf, new_take: bool) -> Re
         state.busy.store(false, Ordering::SeqCst);
         return Err(error);
     }
+    // A Show take is marked here, before its processing thread starts and
+    // picks the take's transcription (`own_key::chosen_for_take`): the talk
+    // code writes the marker too, but only after the capture has started.
+    let talk = if new_take { crate::talk::show_take_in_progress() } else { is_talk_take(&dir) };
+    if talk && new_take {
+        if let Err(error) = mark_talk_take(&dir) {
+            state.busy.store(false, Ordering::SeqCst);
+            return Err(error.context("mark the Show take"));
+        }
+    }
     let cancel = Arc::new(AtomicBool::new(false));
     let cancel_path = dir.join("cancelled");
     if cancel_path.exists() {
@@ -938,9 +948,11 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, dir: PathBuf, new_take: bool) -> Re
     // Start consuming the microphone now, so recognition runs while the take
     // does and only the tail is left at Stop. A failure here is not fatal: the
     // processing thread falls back to transcribing the recording file.
-    // Not when a provider with the user's own key transcribes the take.
+    // Not when Clipy or a provider with the user's own key transcribes the
+    // take: signed in, every take but a Show take goes to Clipy
+    // (`own_key::chosen_for_take`).
     #[cfg(target_os = "macos")]
-    if !own_key::provider_chosen(app) {
+    if !own_key::take_transcribed_elsewhere(app, talk) {
         if let Err(error) = live_stt::begin() {
             tracing::warn!("live transcription unavailable, using the recording file: {error:#}");
         }
@@ -949,7 +961,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, dir: PathBuf, new_take: bool) -> Re
         // records, so Stop does not wait for it to read the whole file.
         // Ordinary recordings keep transcribing after Stop, so a long take
         // never runs the model alongside its capture.
-        if new_take && crate::talk::take_in_progress() {
+        if talk {
             if let Some(model) = crate::transcription_models::chosen_model(app) {
                 model_ahead::begin(model, crate::transcription_dictionary::prompt_words(&dir));
             }
@@ -963,6 +975,13 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, dir: PathBuf, new_take: bool) -> Re
         .name("clipy-local".into())
         .spawn(move || {
             let result = process(&thread_app, &dir, &cancel, &handle);
+            // In-app tips: a recording the user started is ready. The take's
+            // folder is named by its recording id.
+            if result.is_ok() && !cancel.load(Ordering::SeqCst) {
+                if let Some(id) = dir.file_name().and_then(|name| name.to_str()) {
+                    crate::talk::tip_triggers::recording_finished(id, true);
+                }
+            }
             // A meeting recording's transcript and notes come after, on their
             // own thread, so the next recording can start now. Not after a
             // cancel: the take is being discarded or retried.
@@ -1013,7 +1032,10 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, dir: PathBuf, new_take: bool) -> Re
                         }
                     }
                 }
-                let mut message = format!("{error:#}");
+                // The full error, path included, stays in the log and in
+                // processing-diagnostic.json; the recorder and the library
+                // show a sentence a person can act on.
+                let mut message = failure_message(&dir, &error);
                 if !selection_only && diagnostic.is_file() {
                     message = format!(
                         "{}. Open the recording folder for processing-diagnostic.json.",
@@ -1384,16 +1406,35 @@ fn process<R: Runtime>(
         Transcript::default()
     };
     restart_if_retryable(&mut transcript);
-    // A provider with the user's own key replaces the built-in engine for
-    // recordings (`own_key`). Clipy Local on Windows and Linux runs it inside
-    // `edition::transcribe` instead.
+    // Clipy (any take but a Show take, signed in) or a provider with the
+    // user's own key replaces the built-in engine for recordings
+    // (`own_key::chosen_for_take`). Clipy Local on Windows and Linux runs a
+    // provider inside `edition::transcribe` instead.
     #[cfg(target_os = "macos")]
-    let own = own_key::chosen(app);
+    let own = own_key::chosen_for_take(app, dir);
     #[cfg(target_os = "macos")]
     let own_used = !matches!(own, own_key::OwnKey::Off);
     status(app, dir, "transcribing", &edition::transcribing_message(app))?;
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     let video = dir.join("recording.mp4");
+    // Windows 1.1.104 wrote takes on Intel-only PCs with an empty H.264
+    // header (`avcc`), which nothing could open. Fill it in from the take's
+    // own keyframes before anything reads the file, so Retry recovers them.
+    // Only once the encoder is done (metadata.json exists): the file is
+    // rewritten, and a current encoder never leaves the header empty.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    if dir.join("metadata.json").is_file() {
+        match crate::mp4_avcc_repair::repair_file(&video) {
+            Ok(crate::mp4_avcc_repair::Repair::NotNeeded) => {}
+            Ok(crate::mp4_avcc_repair::Repair::Repaired) => {
+                tracing::info!("filled in a take's empty H.264 header from its keyframes");
+            }
+            Ok(crate::mp4_avcc_repair::Repair::Unrepairable(why)) => {
+                tracing::warn!(why, "a take's H.264 header is empty and could not be filled in");
+            }
+            Err(err) => tracing::warn!("could not check a take's H.264 header: {err:#}"),
+        }
+    }
     // A take that is processed again (Retry) after a crash, or that an
     // older build wrote, can still say 0 in `mvhd` (see `finish`, which
     // covers new takes): fill it from metadata.json, which only exists once
@@ -2903,10 +2944,6 @@ async fn local_edition_moments<R: Runtime>(
     edition::moments(app, dir, transcript, interactions, duration).await
 }
 
-/// A signed-out take's moments, from the on-device rules Clipy Local uses
-/// (gestures, clicks, rests and spoken cues in the transcript). Nothing is
-/// sent anywhere.
-
 /// The server answers 503 when the same request may succeed shortly and 502
 /// when it would fail again; 504 is a gateway timeout. Every attempt spends the
 /// hourly budget, so 401, 429 and the rest are not retried.
@@ -3165,11 +3202,6 @@ pub(crate) fn record_notes_recipient(
 fn evidence_boundary(dir: &Path) -> String {
     edition::read_disclosure(dir).evidence_boundary(DEVICE)
 }
-
-/// Set before anything from the take is sent to Clipy. A take that was ever
-/// sent keeps the account statement, even on a later signed-out Retry.
-
-/// Rewrites the AREC's data statement from `before` to the current one.
 
 fn recording_time(ms: u64) -> String {
     format!(
@@ -3453,6 +3485,19 @@ fn is_recording_processing<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> bool {
         || read_status(dir).is_some_and(|s| !matches!(s.stage.as_str(), "ready" | "failed"))
 }
 
+/// Longest title a rename stores, in characters. The viewer and the list cap
+/// their inputs at the same number (`LOCAL_TITLE_MAX_CHARS` in
+/// `desktop/src/lib/localTitle.ts`); this is the limit that holds.
+pub(crate) const LOCAL_TITLE_MAX_CHARS: usize = 200;
+
+fn clamp_title(title: String) -> String {
+    if title.chars().count() <= LOCAL_TITLE_MAX_CHARS {
+        return title;
+    }
+    let clipped: String = title.chars().take(LOCAL_TITLE_MAX_CHARS).collect();
+    clipped.trim_end().to_string()
+}
+
 pub(crate) fn rename_in_dir(dir: &Path, processing: bool, title: &str) -> Result<Option<String>> {
     if !dir.is_dir() {
         bail!("That recording is no longer on this {DEVICE}");
@@ -3460,7 +3505,7 @@ pub(crate) fn rename_in_dir(dir: &Path, processing: bool, title: &str) -> Result
     if processing {
         bail!("Wait for this local recording to finish processing");
     }
-    let normalized = normalize_title(title);
+    let normalized = normalize_title(title).map(clamp_title);
     let mut details = read_agent_details(dir);
     details.title = normalized.clone();
     save_agent_details(dir, &details)?;
@@ -3580,8 +3625,38 @@ fn open_recording_directory(dir: &Path) -> Result<()> {
     }
 }
 
+
+/// What the recorder and the library say when processing a take failed.
+/// FFmpeg's errors name the take's full path ("open D:\\Clipy\\...\\
+/// recording.mp4: Invalid data found when processing input"), which reads as
+/// a developer error and was cut off in the recorder.
+fn failure_message(dir: &Path, error: &anyhow::Error) -> String {
+    let chain = format!("{error:#}");
+    let video = dir.join("recording.mp4");
+    if chain.contains(&format!("open {}", video.display())) {
+        return crate::i18n::t("errors.localVideoUnreadable");
+    }
+    let mut folder = dir.display().to_string();
+    folder.push(std::path::MAIN_SEPARATOR);
+    chain.replace(&folder, "")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn failure_message_names_no_path() {
+        let dir = std::path::Path::new("/data/local-recordings/abc");
+        let video = dir.join("recording.mp4");
+        let unreadable = anyhow::anyhow!("Invalid data found when processing input")
+            .context(format!("open {}", video.display()));
+        let message = failure_message(dir, &unreadable);
+        assert!(!message.contains("/data/"), "{message}");
+        assert_eq!(message, crate::i18n::t("errors.localVideoUnreadable"));
+        assert_ne!(message, "errors.localVideoUnreadable", "catalog key missing");
+        let other = anyhow::anyhow!("transcript failed for {}", dir.join("audio.m4a").display());
+        assert_eq!(failure_message(dir, &other), "transcript failed for audio.m4a");
+    }
+
     use super::*;
 
     fn gap_transcript(gap: &str) -> Transcript {
@@ -4445,6 +4520,25 @@ mod tests {
 
         let rows = scan_local_recordings(root.path(), false, 2000, DEFAULT_RETENTION_DAYS, &|_| Ok(())).unwrap();
         assert_eq!(rows[0].title, None);
+    }
+
+    #[test]
+    fn rename_caps_long_titles_on_a_character_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        // The cut lands on the space after 199 characters, and the trailing
+        // space it leaves is trimmed.
+        let long = format!("{} tail", "é".repeat(LOCAL_TITLE_MAX_CHARS - 1));
+        let saved = rename_in_dir(dir.path(), false, &long).unwrap().unwrap();
+        assert_eq!(saved, "é".repeat(LOCAL_TITLE_MAX_CHARS - 1));
+
+        let cut_mid_word = format!("{} tail", "é".repeat(LOCAL_TITLE_MAX_CHARS - 2));
+        let saved = rename_in_dir(dir.path(), false, &cut_mid_word).unwrap().unwrap();
+        assert_eq!(saved, format!("{} t", "é".repeat(LOCAL_TITLE_MAX_CHARS - 2)));
+        assert_eq!(saved.chars().count(), LOCAL_TITLE_MAX_CHARS);
+        assert_eq!(read_agent_details(dir.path()).title.as_deref(), Some(saved.as_str()));
+
+        let exact = "a".repeat(LOCAL_TITLE_MAX_CHARS);
+        assert_eq!(rename_in_dir(dir.path(), false, &exact).unwrap().as_deref(), Some(exact.as_str()));
     }
 
     #[test]

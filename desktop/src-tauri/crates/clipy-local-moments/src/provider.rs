@@ -125,7 +125,7 @@ impl Preset {
     pub fn default_model(self) -> Option<&'static str> {
         match self {
             Preset::OpenRouter => Some(DEFAULT_OPENROUTER_MODEL),
-            Preset::OpenAi => Some("gpt-4.1-mini"),
+            Preset::OpenAi => Some(DEFAULT_OPENAI_MODEL),
             Preset::Gemini => Some("gemini-2.5-flash"),
             Preset::Groq => Some("llama-3.3-70b-versatile"),
             _ => None,
@@ -135,6 +135,38 @@ impl Preset {
     /// Runs on the user's machine and needs no key.
     pub fn is_local(self) -> bool {
         matches!(self, Preset::Ollama | Preset::LmStudio)
+    }
+}
+
+/// The OpenAI preset's default model, as `DEFAULT_MODELS.openai` in `@clipy/config`.
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6-luna";
+
+/// OpenAI models that OpenAI shuts down (14 January 2027 for the GPT-4o and
+/// GPT-4.1 families, earlier for `gpt-4o-2024-05-13`), with their dated
+/// snapshots. A setting saved with one of them keeps working: on OpenAI's own
+/// endpoint it is sent as `DEFAULT_OPENAI_MODEL`, OpenAI's named replacement.
+/// Same list as `RETIRED_OPENAI_MODELS` in `@clipy/config`.
+pub const RETIRED_OPENAI_MODELS: &[&str] = &[
+    "gpt-4o",
+    "gpt-4o-2024-05-13",
+    "gpt-4o-2024-08-06",
+    "gpt-4o-2024-11-20",
+    "gpt-4o-mini",
+    "gpt-4o-mini-2024-07-18",
+    "gpt-4.1",
+    "gpt-4.1-2025-04-14",
+    "gpt-4.1-mini",
+    "gpt-4.1-mini-2025-04-14",
+];
+
+/// The model to send for a saved OpenAI model name: a retired one becomes
+/// `DEFAULT_OPENAI_MODEL`, anything else is kept.
+pub fn current_openai_model(model: &str) -> &str {
+    let lower = model.to_ascii_lowercase();
+    if RETIRED_OPENAI_MODELS.contains(&lower.as_str()) {
+        DEFAULT_OPENAI_MODEL
+    } else {
+        model
     }
 }
 
@@ -232,6 +264,15 @@ impl ProviderConfig {
                 "{name} needs a model name, for example the name of a model you have pulled or loaded. Set CLIPY_MODEL or \"model.model\" in the config file."
             ))
         })?;
+        // A retired OpenAI model saved in settings would fail once OpenAI shuts
+        // it down. Only on OpenAI's own endpoint: a base URL that replaces it
+        // (a proxy, Azure) may still serve that name.
+        let chosen =
+            if preset == Preset::OpenAi && preset.base_url() == Some(url.trim_end_matches('/')) {
+                current_openai_model(&chosen).to_string()
+            } else {
+                chosen
+            };
         let mut config = ProviderConfig::new(url, chosen);
         config.api_key = key;
         if preset == Preset::OpenRouter {
@@ -1138,10 +1179,49 @@ mod tests {
             ProviderConfig::from_preset(Preset::OpenAi, Some("k"), None, None)
                 .unwrap()
                 .model,
-            "gpt-4.1-mini"
+            "gpt-6-luna"
         );
         assert_eq!(Preset::from_id("lmstudio").unwrap(), Preset::LmStudio);
         assert!(Preset::from_id("nope").is_err());
+    }
+
+    #[test]
+    fn a_saved_retired_openai_model_keeps_working() {
+        let model = |m: &str, url: Option<&str>| {
+            ProviderConfig::from_preset(Preset::OpenAi, Some("k"), Some(m), url)
+                .unwrap()
+                .model
+        };
+        for retired in [
+            "gpt-4.1-mini",
+            "gpt-4.1",
+            "GPT-4o-mini",
+            " gpt-4o ",
+            "gpt-4.1-mini-2025-04-14",
+            "gpt-4o-2024-11-20",
+        ] {
+            assert_eq!(model(retired, None), "gpt-6-luna", "{retired}");
+        }
+        assert_eq!(
+            model("gpt-4.1-mini", Some("https://api.openai.com/v1/")),
+            "gpt-6-luna"
+        );
+        // Current models and look-alikes are left alone.
+        assert_eq!(model("gpt-5.6-sol", None), "gpt-5.6-sol");
+        assert_eq!(model("gpt-4o-transcribe", None), "gpt-4o-transcribe");
+        assert_eq!(model("gpt-4.1-mini-custom", None), "gpt-4.1-mini-custom");
+        // Another endpoint may still serve the old name.
+        assert_eq!(
+            model("gpt-4.1-mini", Some("https://proxy.example/v1")),
+            "gpt-4.1-mini"
+        );
+        // Other presets never rewrite a name.
+        assert_eq!(
+            ProviderConfig::from_preset(Preset::OpenRouter, Some("k"), Some("gpt-4.1-mini"), None)
+                .unwrap()
+                .model,
+            "gpt-4.1-mini"
+        );
     }
 
     #[test]

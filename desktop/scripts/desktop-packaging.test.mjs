@@ -315,6 +315,44 @@ test("sherpa-onnx staging on Windows does not use the first tar on PATH", {
   assert.deepEqual(readdirSync(path.join(root, "src-tauri/sherpa-bin")).sort(), ["onnxruntime.dll", "sherpa-onnx-c-api.dll"]);
 });
 
+// Tauri merges src-tauri/tauri.linux.conf.json (the official app's Linux
+// packaging) into every Linux build from this repository, the local edition
+// included, before tauri-local.mjs adds tauri.local.linux.conf.json. The
+// merge is a JSON merge patch, so the two `files` maps combine unless the
+// local overlay removes the official entries with null. Without that, Clipy
+// Local's .deb also shipped clipy.svg and clipy.xml, and dpkg refused to
+// install it beside Clipy ("trying to overwrite ... also in package clipy").
+// The public repository has no official tauri.linux.conf.json, so the nulls
+// remove nothing there and the test below has nothing to compare.
+function mergePatch(target, patch) {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) return patch;
+  const out = target && typeof target === "object" && !Array.isArray(target) ? { ...target } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete out[key];
+    else out[key] = mergePatch(out[key], value);
+  }
+  return out;
+}
+
+const hasOfficialConfig = existsSync(path.join(desktopDir, "src-tauri/tauri.local.conf.json"));
+test("A Clipy Local Linux package built here ships no file the official Clipy package ships", {
+  skip: !hasOfficialConfig && "there is only one Linux config here",
+}, () => {
+  const official = mergePatch(readConfig("tauri.conf.json"), readConfig("tauri.linux.conf.json"));
+  let local = official;
+  for (const overlay of ["tauri.local.conf.json", "tauri.local.linux.conf.json"]) {
+    local = mergePatch(local, readConfig(overlay));
+  }
+  for (const format of ["deb", "rpm", "appimage"]) {
+    const officialPaths = Object.keys(official.bundle.linux[format].files ?? {});
+    const localPaths = Object.keys(local.bundle.linux[format].files ?? {});
+    assert.ok(officialPaths.length > 0, `the official ${format} adds files`);
+    assert.ok(localPaths.length > 0, `the local ${format} adds files`);
+    const shared = localPaths.filter((p) => officialPaths.includes(p));
+    assert.deepEqual(shared, [], `the local ${format} must not ship the official app's files`);
+  }
+});
+
 test("Linux bundles deb, AppImage and rpm with a .desktop entry, MIME type and every icon size", () => {
   const base = readConfig("tauri.conf.json");
   const linux = readConfig("tauri.linux.conf.json");
@@ -347,6 +385,8 @@ test("Linux bundles deb, AppImage and rpm with a .desktop entry, MIME type and e
     assert.equal(config.files["/usr/share/mime/packages/clipy-local.xml"], "linux/clipy-local-mime.xml");
     assert.equal(config.files["/usr/share/icons/hicolor/scalable/apps/clipy-local.svg"], "app-icon.svg");
     for (const source of Object.values(config.files)) {
+      // null removes an official app entry from the merged config (below).
+      if (source === null) continue;
       assert.ok(existsSync(path.join(desktopDir, "src-tauri", source)), `${source} exists`);
     }
   }

@@ -79,7 +79,7 @@ of `packages/config/src/presets.ts`:
 | Preset | Base URL | Default model | Key |
 |---|---|---|---|
 | OpenRouter | `https://openrouter.ai/api/v1` | `google/gemini-3.1-flash-lite` | required; sends `HTTP-Referer: https://clipy.online`, `X-Title: Clipy` |
-| OpenAI | `https://api.openai.com/v1` | `gpt-4.1-mini` | required |
+| OpenAI | `https://api.openai.com/v1` | `gpt-6-luna` | required |
 | Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | `gemini-2.5-flash` | required |
 | Groq | `https://api.groq.com/openai/v1` | `llama-3.3-70b-versatile` | required |
 | Ollama | `http://127.0.0.1:11434/v1` | none, must be given | none |

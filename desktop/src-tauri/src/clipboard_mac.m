@@ -2,6 +2,7 @@
 // the privacy markers password managers set, reading and writing copied
 // images, and the paste into the app the user was in before the picker opened.
 #import <AppKit/AppKit.h>
+#import <ApplicationServices/ApplicationServices.h>
 #import <Carbon/Carbon.h>
 
 long clipy_pasteboard_change_count(void) {
@@ -107,6 +108,116 @@ int clipy_activate_pid(int pid) {
     return [app activateWithOptions:NSApplicationActivateIgnoringOtherApps] ? 1 : 0;
 #pragma clang diagnostic pop
   }
+}
+
+// Brings `pid` to the front through Accessibility. Since macOS 14 an app
+// that is not active itself (Clipy is a menu-bar app) may have
+// activateWithOptions: refused under cooperative activation, which left a
+// Talk take's words unpasted when the user had moved to another app while
+// pointing. AXFrontmost is not subject to that rule. Foreign pids only.
+int clipy_ax_set_frontmost(int pid) {
+  if (pid <= 0 || pid == getpid()) return 0;
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  if (!app) return 0;
+  AXUIElementSetMessagingTimeout(app, 0.5f);
+  AXError err = AXUIElementSetAttributeValue(app, kAXFrontmostAttribute, kCFBooleanTrue);
+  CFRelease(app);
+  return err == kAXErrorSuccess ? 1 : 0;
+}
+
+// The window a Talk take started in, so the paste goes back to it even when
+// the user clicked into another window of the same app (or another app)
+// while showing something. One take runs at a time, so one slot.
+static pid_t gTalkPid = 0;
+static AXUIElementRef gTalkWindow = NULL;
+
+static NSObject *talk_lock(void) {
+  static NSObject *lock;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ lock = [NSObject new]; });
+  return lock;
+}
+
+static AXUIElementRef copy_focused_window(AXUIElementRef app, pid_t pid) {
+  CFTypeRef window = NULL;
+  if (AXUIElementCopyAttributeValue(app, kAXFocusedWindowAttribute, &window) != kAXErrorSuccess ||
+      !window) {
+    return NULL;
+  }
+  pid_t owner = 0;
+  if (CFGetTypeID(window) != AXUIElementGetTypeID() ||
+      AXUIElementGetPid((AXUIElementRef)window, &owner) != kAXErrorSuccess || owner != pid) {
+    CFRelease(window);
+    return NULL;
+  }
+  return (AXUIElementRef)window;
+}
+
+// Remembers `pid`'s focused window. Blocking AX IPC (at most half a second):
+// never call it on the main thread. Never queries Clipy itself.
+int clipy_remember_talk_window(int pid) {
+  if (pid <= 0 || pid == getpid()) return 0;
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  if (!app) return 0;
+  AXUIElementSetMessagingTimeout(app, 0.5f);
+  AXUIElementRef window = copy_focused_window(app, pid);
+  CFRelease(app);
+  @synchronized(talk_lock()) {
+    if (gTalkWindow) CFRelease(gTalkWindow);
+    gTalkWindow = window;
+    gTalkPid = window ? pid : 0;
+  }
+  return window ? 1 : 0;
+}
+
+void clipy_forget_talk_window(void) {
+  @synchronized(talk_lock()) {
+    if (gTalkWindow) CFRelease(gTalkWindow);
+    gTalkWindow = NULL;
+    gTalkPid = 0;
+  }
+}
+
+// Makes the remembered window of `pid` its main, focused window again when
+// another of its windows took focus. Only the window: AppKit then gives it
+// back its own first responder with its caret and selection as they were.
+// Focusing the element itself through AX would make an NSTextField select
+// all of its text, and the paste would replace what the user had typed.
+// Returns 1 when it raised the window, 0 when nothing needed doing or it
+// could not.
+int clipy_restore_talk_window(int pid) {
+  AXUIElementRef window = NULL;
+  @synchronized(talk_lock()) {
+    if (gTalkWindow && gTalkPid == pid) window = (AXUIElementRef)CFRetain(gTalkWindow);
+  }
+  if (!window) return 0;
+  int raised = 0;
+  AXUIElementRef app = AXUIElementCreateApplication(pid);
+  if (app) {
+    AXUIElementSetMessagingTimeout(app, 0.5f);
+    AXUIElementSetMessagingTimeout(window, 0.5f);
+    AXUIElementRef current = copy_focused_window(app, pid);
+    if (!current || !CFEqual(current, window)) {
+      AXUIElementPerformAction(window, kAXRaiseAction);
+      AXError main = AXUIElementSetAttributeValue(window, kAXMainAttribute, kCFBooleanTrue);
+      AXUIElementSetAttributeValue(window, kAXFocusedAttribute, kCFBooleanTrue);
+      raised = main == kAXErrorSuccess ? 1 : 0;
+    }
+    if (current) CFRelease(current);
+    CFRelease(app);
+  }
+  CFRelease(window);
+  return raised;
+}
+
+// Whether Shift, Control, Option or Command is physically held. A ⌘V sent
+// while the user still holds Control (pointing with Flare) or Option (the
+// talk key) can reach the app as ⌃⌘V or ⌥⌘V, which pastes nothing.
+int clipy_paste_modifiers_held(void) {
+  CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
+  CGEventFlags held = kCGEventFlagMaskShift | kCGEventFlagMaskControl |
+                      kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand;
+  return (flags & held) != 0 ? 1 : 0;
 }
 
 // Synthetic ⌘V. Needs the Accessibility permission Clipy already asks for;

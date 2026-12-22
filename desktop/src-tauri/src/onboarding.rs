@@ -180,6 +180,8 @@ pub async fn relaunch_into_setup(app: AppHandle) -> Result<(), String> {
 pub async fn finish_onboarding(app: AppHandle) -> Result<(), String> {
     mark_completed(&app).map_err(|e| format!("Clipy couldn't save that setup is done: {e}"))?;
     let _ = app.emit("onboarding-complete", ());
+    // In-app tips: the talk key, a moment after the window goes.
+    crate::talk::tip_triggers::setup_finished(&app);
     match app.get_webview_window(LABEL) {
         Some(window) => {
             FINISHING.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -379,6 +381,9 @@ pub fn on_launch(app: &AppHandle) -> LaunchSurface {
             if let Err(err) = clear_flag(app, DISMISSED_KEY) {
                 tracing::warn!("could not clear dismissed setup: {err}");
             }
+            // An install that finished setup on an earlier version never
+            // saw the talk intro; it is offered once, a little after launch.
+            crate::talk::tip_triggers::launched_after_setup(app);
             LaunchSurface::Usual
         }
         LaunchSetup::Show => {

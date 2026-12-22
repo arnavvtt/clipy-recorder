@@ -38,6 +38,8 @@ mod dictation_history;
 mod paste_fallback;
 // "Added to your dictionary" with Undo, after Learn from my edits adds words.
 mod learned_toast;
+mod tips;
+mod fresh_reset;
 mod onboarding;
 mod whats_new;
 // The full Settings window, beside the popover's Settings sheet.
@@ -52,6 +54,8 @@ mod windows_privacy;
 mod native_webcam;
 mod webcam_controls;
 mod mic_monitor;
+mod avcc;
+mod mp4_avcc_repair;
 mod mp4_boxes;
 mod shutdown;
 mod telemetry;
@@ -103,6 +107,7 @@ mod thumbnails;
 #[cfg(target_os = "windows")]
 mod thumbnails_win;
 mod webview_scale;
+mod webview_visibility;
 
 // Phase 3 — streaming upload + share link
 #[path = "edition_local/upload.rs"]
@@ -156,6 +161,11 @@ mod transcription_choice;
 // install and remove rules); pure, std only.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod model_auto_download;
+// When the downloaded model takes over from Clipy cloud: loaded, warmed up
+// and fast enough on this computer; pure, std only.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[allow(dead_code)]
+mod model_readiness;
 // Parakeet on the Neural Engine (FluidAudio), the recommended model: a dylib
 // opened at runtime on macOS 14+ when the build includes it.
 #[cfg(target_os = "macos")]
@@ -408,6 +418,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_process::init())
         .plugin(webview_scale::init())
+        .plugin(webview_visibility::init())
         .on_window_event(|window, event| {
             #[cfg(target_os = "windows")]
             if let WindowEvent::ScaleFactorChanged { scale_factor, .. } = event {
@@ -511,6 +522,16 @@ pub fn run() {
             learned_toast::undo_learned_words,
             #[cfg(target_os = "macos")]
             learned_toast::close_learned_toast,
+            tips::get_tip,
+            tips::dismiss_tip,
+            tips::tip_action,
+            tips::set_tip_height,
+            tips::get_tips_settings,
+            tips::set_tips_enabled,
+            tips::reset_tips,
+            tips::preview_tip,
+            fresh_reset::get_fresh_reset_info,
+            fresh_reset::reset_to_fresh_install,
             meetings::get_meeting_settings,
             meetings::set_meeting_settings,
             meetings::get_meeting,

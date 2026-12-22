@@ -509,13 +509,25 @@ impl VideoLane {
         // converter below runs on every path. (It is cheap and runs on the
         // CPU, where the captured frames already are.)
         let encoder_format = Pixel::NV12;
-        let (codec, codec_name, video_encoder, live) =
+        let (codec, codec_name, video_encoder, live, parameter_sets) =
             open_best_video_encoder(cfg, global_header, candidates)?;
 
         let mut stream = output.add_stream(codec)?;
         let stream_index = stream.index();
         stream.set_time_base(Rational::new(1, VIDEO_TIME_BASE));
         stream.set_parameters(&video_encoder);
+        if let Some(extradata) = parameter_sets {
+            // The encoder gave no SPS/PPS as extradata (Intel's Media
+            // Foundation encoder): hand the muxer the ones its test frame
+            // carried, or the moov's avcC is written empty and nothing can
+            // open the take. See `avcc`.
+            set_stream_extradata(&mut stream, &extradata)?;
+            tracing::info!(
+                encoder = codec_name,
+                bytes = extradata.len(),
+                "video encoder gave no extradata; using the parameter sets from its test frame"
+            );
+        }
 
         let converter = software::converter((cfg.width, cfg.height), Pixel::BGRA, encoder_format)
             .map_err(|e| anyhow!("BGRA → NV12 converter init: {e:?}"))?;
@@ -910,13 +922,15 @@ pub(crate) fn choose_video_encoder<T>(
     bail!("no H.264 encoder could be opened ({})", skipped.join("; "))
 }
 
-/// The codec, its name, the open encoder and, for a hardware encoder, its
-/// live marker (`encoder_guard`), which must outlive the encoder.
+/// The codec, its name, the open encoder, for a hardware encoder its live
+/// marker (`encoder_guard`), which must outlive the encoder, and the SPS/PPS
+/// (Annex B) the stream needs when the encoder gave no extradata.
 type OpenedVideoEncoder = (
     Codec,
     &'static str,
     encoder::Video,
     Option<crate::encoder_guard::LiveEncoder>,
+    Option<Vec<u8>>,
 );
 
 fn open_best_video_encoder(
@@ -924,25 +938,44 @@ fn open_best_video_encoder(
     global_header: bool,
     candidates: &[&'static str],
 ) -> Result<OpenedVideoEncoder> {
-    let (name, (codec, video_encoder, live), skipped) = choose_video_encoder(
+    let (name, (codec, video_encoder, live, parameter_sets), skipped) = choose_video_encoder(
         candidates,
         |name| encoder::find_by_name(name).is_some(),
         |name| {
             let codec = encoder::find_by_name(name).ok_or_else(|| anyhow!("not found"))?;
-            if needs_probe(name) && known_failed(name, cfg) {
+            let probed = needs_probe(name) || emulating_missing_extradata();
+            if probed && known_failed(name, cfg) {
                 bail!("failed earlier in this session");
             }
             // Live from before the test frame: a driver that faults while
             // opening is blamed too. Dropped after the encoder on failure.
             let live = crate::encoder_guard::LiveEncoder::begin(name);
-            if needs_probe(name) {
-                if let Err(err) = probe_video_encoder(codec, name, cfg, global_header) {
-                    remember_failed(name, cfg);
-                    return Err(err);
+            let probe_sets = if probed {
+                match probe_video_encoder(codec, name, cfg, global_header) {
+                    Ok(sets) => sets,
+                    Err(err) => {
+                        remember_failed(name, cfg);
+                        return Err(err);
+                    }
                 }
-            }
+            } else {
+                None
+            };
             let video_encoder = open_video_encoder(codec, name, cfg, global_header)?;
-            Ok((codec, video_encoder, live))
+            let parameter_sets = if global_header && encoder_extradata(&video_encoder).is_empty() {
+                // An empty avcC makes the take unreadable, so an encoder
+                // with nothing to fill it with is not used at all.
+                match probe_sets {
+                    Some(sets) => Some(sets),
+                    None => {
+                        remember_failed(name, cfg);
+                        bail!("gave no SPS/PPS for the MP4 header");
+                    }
+                }
+            } else {
+                None
+            };
+            Ok((codec, video_encoder, live, parameter_sets))
         },
     )?;
     tracing::info!(
@@ -952,7 +985,62 @@ fn open_best_video_encoder(
         height = cfg.height,
         "video encoder chosen"
     );
-    Ok((codec, name, video_encoder, live))
+    Ok((codec, name, video_encoder, live, parameter_sets))
+}
+
+/// The encoder's extradata (H.264 SPS/PPS when it has them).
+fn encoder_extradata(encoder: &encoder::Video) -> Vec<u8> {
+    // SAFETY: reads the open context's own buffer and size, nothing else.
+    unsafe {
+        let ctx = encoder.as_ptr();
+        let size = (*ctx).extradata_size;
+        if (*ctx).extradata.is_null() || size <= 0 {
+            return Vec::new();
+        }
+        std::slice::from_raw_parts((*ctx).extradata, size as usize).to_vec()
+    }
+}
+
+/// Replace a stream's extradata, before the header is written.
+fn set_stream_extradata(stream: &mut format::stream::StreamMut, data: &[u8]) -> Result<()> {
+    use ffmpeg::ffi;
+    let size = i32::try_from(data.len()).map_err(|_| anyhow!("extradata too large"))?;
+    // SAFETY: codecpar belongs to this stream; FFmpeg frees extradata with
+    // av_free, so it is allocated with av_mallocz plus the padding FFmpeg
+    // requires after it.
+    unsafe {
+        let par = (*stream.as_mut_ptr()).codecpar;
+        if par.is_null() {
+            bail!("stream has no codec parameters");
+        }
+        let buf = ffi::av_mallocz(data.len() + ffi::AV_INPUT_BUFFER_PADDING_SIZE as usize) as *mut u8;
+        if buf.is_null() {
+            bail!("out of memory for extradata");
+        }
+        std::ptr::copy_nonoverlapping(data.as_ptr(), buf, data.len());
+        ffi::av_freep(std::ptr::addr_of_mut!((*par).extradata) as *mut std::ffi::c_void);
+        (*par).extradata = buf;
+        (*par).extradata_size = size;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: open libx264 the way Intel's Media Foundation encoder
+    /// behaves, with no extradata and SPS/PPS only inside keyframes.
+    static EMULATE_MISSING_EXTRADATA: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn emulating_missing_extradata() -> bool {
+    #[cfg(test)]
+    {
+        EMULATE_MISSING_EXTRADATA.with(|flag| flag.get())
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 
 fn open_video_encoder(
@@ -972,7 +1060,7 @@ fn open_video_encoder(
     encoder_ctx.set_threading(codec::threading::Config::count(2));
 
     let mut video_encoder = encoder_ctx.encoder().video()?;
-    if global_header {
+    if global_header && !emulating_missing_extradata() {
         video_encoder.set_flags(codec::Flags::GLOBAL_HEADER);
     }
     video_encoder.set_width(cfg.width);
@@ -1000,7 +1088,17 @@ fn open_video_encoder(
 /// Encode one black frame with a throwaway encoder of the take's settings.
 /// Opening is not enough: a hardware encoder can open and then refuse the
 /// first frame.
-fn probe_video_encoder(codec: Codec, name: &str, cfg: &Config, global_header: bool) -> Result<()> {
+///
+/// Returns the SPS/PPS (Annex B) the MP4 header needs when the encoder gave
+/// no extradata, taken from the probe's own extradata after the frame or
+/// from the keyframe it produced; `None` when the encoder had extradata or
+/// the frame carried no parameter sets.
+fn probe_video_encoder(
+    codec: Codec,
+    name: &str,
+    cfg: &Config,
+    global_header: bool,
+) -> Result<Option<Vec<u8>>> {
     let mut probe = open_video_encoder(codec, name, cfg, global_header)?;
     let mut frame = frame::Video::new(Pixel::NV12, cfg.width, cfg.height);
     // Limited-range black: Y = 16, chroma neutral.
@@ -1015,9 +1113,17 @@ fn probe_video_encoder(codec: Codec, name: &str, cfg: &Config, global_header: bo
         .map_err(|e| anyhow!("test flush refused: {e}"))?;
     let mut packet = ffmpeg::Packet::empty();
     let mut packets = 0;
+    let mut in_stream: Option<crate::avcc::ParameterSets> = None;
     loop {
         match probe.receive_packet(&mut packet) {
-            Ok(()) => packets += 1,
+            Ok(()) => {
+                packets += 1;
+                if in_stream.as_ref().is_none_or(|sets| !sets.is_complete()) {
+                    if let Some(sets) = packet.data().and_then(crate::avcc::from_annex_b) {
+                        in_stream = Some(sets);
+                    }
+                }
+            }
             Err(ffmpeg::Error::Eof) => break,
             Err(e) => bail!("test frame failed: {e}"),
         }
@@ -1025,7 +1131,14 @@ fn probe_video_encoder(codec: Codec, name: &str, cfg: &Config, global_header: bo
     if packets == 0 {
         bail!("test frame produced no output");
     }
-    Ok(())
+    // Some encoders only fill extradata once a frame has gone through.
+    let extradata = encoder_extradata(&probe);
+    if !extradata.is_empty() {
+        return Ok(Some(extradata));
+    }
+    Ok(in_stream
+        .filter(crate::avcc::ParameterSets::is_complete)
+        .map(|sets| sets.to_annex_b()))
 }
 
 fn constrained_vbr_max_bitrate(average_bps: usize) -> usize {
@@ -2065,6 +2178,52 @@ mod tests {
         enc.queue_video(bgra).expect("BGRA of another size");
         assert_eq!(enc.rescaled_video_frames(), 2);
         enc.finish().expect("finish");
+    }
+
+    /// Intel's Media Foundation encoder gives no extradata (1.1.104 on
+    /// Windows wrote an 8-byte avcC and every take was unreadable). libx264
+    /// opened the same way stands in for it here.
+    #[test]
+    fn encoder_without_extradata_still_writes_a_readable_header() {
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                EMULATE_MISSING_EXTRADATA.with(|flag| flag.set(false));
+            }
+        }
+        EMULATE_MISSING_EXTRADATA.with(|flag| flag.set(true));
+        let _reset = Reset;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("no-extradata.mp4");
+        let cfg = Config {
+            width: 320,
+            height: 180,
+            fps: 30,
+            video_bitrate_bps: 800_000,
+        };
+        let mut enc = Mp4Encoder::open_with_encoders(&path, cfg, &["libx264"]).expect("open");
+        for i in 0..45i64 {
+            let pts = i * (VIDEO_TIME_BASE as i64 / 30);
+            enc.queue_video(black_nv12_frame(cfg.width, cfg.height, pts))
+                .expect("queue_video");
+        }
+        enc.finish().expect("finish");
+
+        let bytes = std::fs::read(&path).unwrap();
+        let at = bytes.windows(4).position(|w| w == b"avcC").expect("avcC") - 4;
+        let size = u32::from_be_bytes(bytes[at..at + 4].try_into().unwrap());
+        assert!(size > 8 + 7, "avcC must hold the SPS and PPS, got {size} bytes");
+        assert_eq!(bytes[at + 8], 1, "avcC configuration version");
+
+        let decoded = std::process::Command::new("ffmpeg")
+            .args(["-v", "error", "-xerror", "-i"])
+            .arg(&path)
+            .args(["-f", "null", "-"])
+            .status();
+        if let Ok(status) = decoded {
+            assert!(status.success(), "ffmpeg could not decode the take");
+        }
     }
 
     #[test]

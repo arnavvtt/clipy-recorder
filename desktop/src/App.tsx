@@ -30,6 +30,7 @@ import Notes from "./routes/Notes";
 import ClipboardHistory from "./routes/ClipboardHistory";
 import PasteFallback from "./routes/PasteFallback";
 import LearnedToast from "./routes/LearnedToast";
+import TipCard from "./routes/TipCard";
 import ScreenshotEditor from "./routes/ScreenshotEditor";
 import Viewer from "./routes/Viewer";
 import Library from "./routes/Library";
@@ -167,6 +168,7 @@ function AppRoutes() {
     hash === "#clipboard" ||
     hash === "#paste-fallback" ||
     hash === "#dictionary-toast" ||
+    hash === "#tip" ||
     hash === "#screenshot-editor" ||
     hash.startsWith("#viewer") ||
     hash.startsWith("#library") ||
@@ -271,6 +273,7 @@ function AppRoutes() {
   if (hash === "#clipboard") return <ClipboardHistory />;
   if (hash === "#paste-fallback") return <PasteFallback />;
   if (hash === "#dictionary-toast") return <LearnedToast />;
+  if (hash === "#tip") return <TipCard />;
   if (hash === "#screenshot-editor") return <ScreenshotEditor />;
   if (hash.startsWith("#viewer")) return <Viewer />;
   if (hash.startsWith("#library")) return <Library />;

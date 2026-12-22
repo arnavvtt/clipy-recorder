@@ -112,11 +112,14 @@
       "dontAllow": "Não permitir"
     },
     "errors": {
+      "localVideoUnreadable": "O Clipy não conseguiu ler o arquivo de vídeo desta gravação, então ela não foi processada. Clique em Tentar de novo para tentar outra vez.",
       "recordingFileMissing": "O Clipy não encontrou o arquivo desta gravação. Ele pode ter sido movido ou excluído.",
       "revealRecordingFileFailed": "O Clipy não conseguiu mostrar o arquivo da gravação. Tente novamente.",
       "notSignedIn": "Você não entrou na sua conta",
       "offline": "Você está offline. Conecte-se à internet e tente de novo.",
       "offlineRecover": "Você está offline. Conecte-se à internet e tente Recuperar de novo.",
+      "networkBlocked": "Sua rede bloqueou a conexão segura do Clipy. Isso costuma acontecer em redes de trabalho ou VPNs que inspecionam o tráfego. Tente outra rede ou grave no navegador em clipy.online.",
+      "networkBlockedRecover": "Sua rede bloqueou a conexão segura do Clipy. Isso costuma acontecer em redes de trabalho ou VPNs que inspecionam o tráfego. A gravação está salva neste computador: tente Recuperar de novo em outra rede.",
       "micUnavailable": "Microfone indisponível. Desative o Microfone para gravar sem ele.",
       "noScreenFrames": "O Clipy não conseguiu capturar a sua tela, então a gravação foi interrompida e nada foi enviado. Abra Ajustes do Sistema > Privacidade e Segurança > Gravação de Tela, confirme que o Clipy está ativado, depois feche e abra o Clipy e tente de novo.",
       "noScreenFramesMacos12": "O Clipy interrompeu esta gravação e nada foi enviado. O app do Clipy para Mac grava a tela no macOS 13 (Ventura) ou mais recente. Para gravar a tela deste Mac, use a extensão do Clipy para o Chrome ou o gravador web em clipy.online.",
@@ -560,7 +563,8 @@
   },
   "recovery": {
     "failed": "Não foi possível recuperar esta gravação: {error}",
-    "offline": "Você está offline. Conecte-se à internet e tente Recuperar de novo."
+    "offline": "Você está offline. Conecte-se à internet e tente Recuperar de novo.",
+    "networkBlocked": "Sua rede bloqueou a conexão segura do Clipy. Isso costuma acontecer em redes de trabalho ou VPNs que inspecionam o tráfego. A gravação está salva neste computador: tente Recuperar de novo em outra rede."
   },
   "home": {
     "localStage": {
@@ -893,6 +897,27 @@
     "clearAnnotations": "Limpar anotações",
     "clear": "Limpar",
     "done": "Concluído"
+  },
+  "signInHelp": {
+    "trouble": "Problemas para entrar?",
+    "body": "O Clipy não abriu? Na página \"Você entrou\" do navegador, clique em Copiar link de login e cole aqui.",
+    "label": "Link de login",
+    "placeholder": "clipy://auth?code=…",
+    "submit": "Entrar",
+    "signingIn": "Entrando…",
+    "paste": "Colar",
+    "errors": {
+      "notASignInLink": "Esse não é um link de login do Clipy. Copie-o da página \"Você entrou\" no navegador.",
+      "staleLink": "Esse link é de uma tentativa anterior. Copie o link da aba mais recente do navegador.",
+      "emptyClipboard": "Sua área de transferência ainda não tem um link de login. Copie-o do navegador primeiro.",
+      "failed": "O Clipy não conseguiu concluir o login. Abra o navegador de novo e tente mais uma vez."
+    },
+    "failedReasons": {
+      "certificate": "O Clipy não conseguiu se conectar com segurança ao clipy.online. Um programa de segurança ou a rede do trabalho pode estar verificando as conexões seguras. Tente outra rede ou peça à equipe de TI para liberar o clipy.online.",
+      "unreachable": "O Clipy não conseguiu acessar o clipy.online. Verifique a internet, a VPN ou o firewall e clique de novo em Abrir o Clipy no navegador.",
+      "refused": "Esse login expirou antes de terminar. Clique em Entrar com o Google para começar de novo.",
+      "staleLink": "Esse link é de uma tentativa anterior. Clique em Entrar com o Google para começar de novo."
+    }
   },
   "webcam": {
     "effectUnavailable": "O efeito de fundo da câmera não está disponível. Escolha Original para continuar.",

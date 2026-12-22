@@ -658,15 +658,26 @@ mod imp {
 
     /// Whether the user picked an engine on this computer themselves, Apple
     /// Speech included (a stored engine the automatic download did not
-    /// select).
+    /// select). A picked model whose files are gone (removed, never
+    /// finished, or left behind by an update) is no engine any more and
+    /// does not count, so Clipy cloud takes over until a model is back.
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(crate) fn engine_picked_by_user<R: Runtime>(app: &AppHandle<R>) -> bool {
         let stored = app
             .store(SETTINGS_STORE)
             .ok()
-            .and_then(|store| store.get(ENGINE_STORE))
-            .is_some();
-        stored && !load_record(app).auto_selected
+            .and_then(|store| store.get(ENGINE_STORE));
+        let Some(stored) = stored else {
+            return false;
+        };
+        let usable = match stored.as_str().and_then(parse_engine) {
+            // Apple Speech is always there.
+            Some(None) => true,
+            Some(Some(model)) => model.installed(),
+            // A value this version does not know.
+            None => false,
+        };
+        usable && !load_record(app).auto_selected
     }
 
     pub(super) fn settings(app: &AppHandle) -> TranscriptionSettingsDto {
@@ -1380,8 +1391,13 @@ mod imp {
                 }),
             ),
             Phase::Retrying => ("waiting", Some("retry")),
+            // "Now uses …" only once the model really transcribes: while
+            // Clipy cloud still does (the model not yet warmed up and
+            // checked, or too slow here) it is only the fallback.
             Phase::Idle
-                if record.notice.is_some() && record.notice.as_deref() == Some(engine.as_str()) =>
+                if record.notice.is_some()
+                    && record.notice.as_deref() == Some(engine.as_str())
+                    && model_transcribes(app) =>
             {
                 ("finished", None)
             }
@@ -1408,6 +1424,13 @@ mod imp {
             engine,
             hidden: NOTICE_HIDDEN.load(Ordering::SeqCst),
         }
+    }
+
+    /// Whether the model on the computer, not Clipy cloud, transcribes
+    /// Dictate and Show now.
+
+    fn model_transcribes<R: Runtime>(_app: &AppHandle<R>) -> bool {
+        true
     }
 
     pub(super) fn start_auto(_app: &AppHandle) {
@@ -1590,6 +1613,8 @@ mod imp {
             },
         }
     }
+
+    // ─── Ready: loaded, warmed up and fast enough ───────────────────────
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]

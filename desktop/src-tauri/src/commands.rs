@@ -1376,9 +1376,6 @@ fn set_webcam_layout_impl<R: Runtime>(
     })
 }
 
-/// List recent local Studio recordings so the Home window can reopen
-/// previous editor sessions after the Studio window is closed.
-
 fn recoverable_recording_path(
     app: &AppHandle,
     recording_id: &str,
@@ -2667,6 +2664,8 @@ pub(crate) fn show_cursor_trail_overlay<R: tauri::Runtime + 'static>(
                 // stays click-through so the app underneath keeps the mouse.
                 if control_held && !control_was_held {
                     crate::whats_new::mark_tried(&setup_app, "flare");
+                    // The pointing tip is learned (during a Show take).
+                    crate::talk::tip_triggers::flare_started();
                 }
                 if control_held && !control_was_held && !CURSOR_TRAIL_ENABLED.load(Ordering::SeqCst) {
                     CURSOR_TRAIL_ENABLED.store(true, Ordering::SeqCst);
@@ -4682,6 +4681,7 @@ pub async fn start_recording(
         Some(CaptureSourceDto::Area { .. }) => Some("custom_size"),
         _ => None,
     };
+    let camera_only = matches!(source, Some(CaptureSourceDto::Camera { .. }));
     let recording_id = rec
         .start(
             &app,
@@ -4696,6 +4696,9 @@ pub async fn start_recording(
         )
         .await
         .map_err(|e| StartRecordingError::from_anyhow(&e))?;
+    // In-app tips: the first recording is recording now (past the
+    // countdown). Talk and agent takes never come through here.
+    crate::talk::tip_triggers::recording_started(&app, &recording_id, camera_only);
 
     // Recorded after the capture has started because the controller mints
     // the id — and it is safe there, since the intent is only read by
@@ -4829,7 +4832,12 @@ pub async fn stop_recording(
     app: AppHandle,
     rec: State<'_, RecordingController>,
 ) -> Result<RecordingMetadata, String> {
-    rec.stop(&app).await.map_err(|e| format!("{e:#}"))
+    rec.stop(&app).await.map_err(|e| match crate::capture::failure::of(&e) {
+        // A known cause (a network refusing Clipy's certificate) carries a
+        // sentence written for the user; show it in their language.
+        Some(failure) => crate::i18n::localize_message(failure.message()),
+        None => format!("{e:#}"),
+    })
 }
 
 #[tauri::command]
@@ -4905,13 +4913,6 @@ pub async fn handle_deep_link_url(url: String, app: AppHandle) -> Result<(), Str
         .await
         .map_err(|e| format!("{e:#}"))
 }
-
-/// Dev-only escape hatch: bypass the OAuth dance entirely by injecting a
-/// fake desktop session. Used for verifying recording + cursor/zoom
-/// sidecar generation locally without needing the `clipy://` scheme
-/// registered. Uploads will 401 (the bearer is a static string), but
-/// `<id>.cursor.json` + `<id>.zoom.json` get written to the recordings
-/// dir, which is what we're testing.
 
 #[cfg(debug_assertions)]
 fn create_dev_e2e_camera_sidecar(

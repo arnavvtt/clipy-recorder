@@ -47,6 +47,8 @@ import { byPlatform, deviceName, hostPlatform, isLinux, isMacOS, isWindows } fro
 import { onboardingSteps, type StepId } from "../lib/onboardingSteps";
 import { APP_NAME, LOCAL_EDITION } from "../lib/edition";
 import { useMacAppRecordsScreen } from "../lib/olderMacos";
+import { PasteSignInLink } from "../components/PasteSignInLink";
+import { useSignInFailure } from "../lib/useSignInFailure";
 
 /**
  * First-run setup: one thing per step, in a real window.
@@ -729,12 +731,16 @@ function SignInStep({ auth, onBack, onNext }: { auth: AuthStateDto | null; onBac
   const t = useDesktopT();
   const rich = useTranslations("desktop");
   const [waiting, setWaiting] = useState(false);
+  const [attempts, setAttempts] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [failure, clearFailure] = useSignInFailure();
   const signedIn = Boolean(auth?.signed_in);
 
   const start = async () => {
     setError(null);
+    clearFailure();
     setWaiting(true);
+    setAttempts((n) => n + 1);
     try {
       await beginSignIn();
     } catch (err) {
@@ -782,11 +788,12 @@ function SignInStep({ auth, onBack, onNext }: { auth: AuthStateDto | null; onBac
       ) : (
         <>{t("onboarding.signIn.body")}</>
       )}
-      {error && (
+      {(error ?? (signedIn ? null : failure)) && (
         <p role="alert" className="mt-2 text-[12px] text-flash-600">
-          {error}
+          {error ?? failure}
         </p>
       )}
+      <PasteSignInLink waiting={waiting && !signedIn} attempts={attempts} />
     </StepLayout>
   );
 }

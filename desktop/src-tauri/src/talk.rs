@@ -186,6 +186,14 @@ const WORDS_WAIT: Duration = Duration::from_secs(6);
 /// cold or slow model no longer holds the paste.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const FINAL_WORDS_WAIT: Duration = Duration::from_millis(1200);
+/// Windows and Linux: how long a show take's paste waits for its words. They
+/// transcribe the take after it stops (Clipy cloud or a model on this PC),
+/// with no live words to fall back on, so six seconds pasted the path alone
+/// on most takes, and the corner pop-up's Copy then had no words
+/// either. The dictation pill shows the working dots meanwhile, so the wait
+/// is visible.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+const WORDS_WAIT_AFTER_STOP: Duration = Duration::from_secs(60);
 
 /// The show key (words and recording). The name predates dictation.
 const KEY_STORE: &str = "talk_key";
@@ -1006,9 +1014,29 @@ pub(crate) fn take_in_progress() -> bool {
     }
 }
 
+/// Whether the running talk take is a Show take (it records the screen),
+/// not a dictation. `local::start` marks the take with it before its
+/// processing starts, so the take's transcription follows the Show choice.
+pub(crate) fn show_take_in_progress() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::session_kind() == Some(TalkKind::Show)
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        win::session_kind() == Some(TalkKind::Show)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        false
+    }
+}
+
 /// Starts the key watcher. Safe to call once at launch; does nothing off
 /// macOS, Windows and Linux.
 pub fn init(app: &AppHandle) {
+    // Before the platform check: recordings offer tips on every build.
+    tip_triggers::init(app);
     #[cfg(target_os = "macos")]
     {
         // So the first take's chime plays as fast as every later one.
@@ -1023,6 +1051,589 @@ pub fn init(app: &AppHandle) {
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     let _ = app;
+}
+
+/// Whether a talk take runs and nothing has asked it to end yet: not let
+/// go, not Esc, not stopped. For the tips' "still held" checks.
+fn take_live() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::session_live()
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        win::session_live()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+// ---------- In-app tips: when to offer them (`tips.rs`) ----------
+
+/// The moments that offer an in-app tip: setup finished, a talk take, a
+/// paste, a screen recording started or done. Each call is cheap and never
+/// blocks, fails or waits on what called it; the tips engine decides
+/// whether a tip shows and queues it. The decisions with more than one
+/// input are the pure functions at the bottom, unit-tested.
+///
+/// Recordings: only takes started from the recorder (`start_recording`)
+/// count. A Show take and an agent's take start the controller directly,
+/// so they never offer RecordStart or RecordDone.
+pub(crate) mod tip_triggers {
+    use super::{talk_keys, TalkAction, TalkKey, TalkKind, TalkMode};
+    use crate::tips::{self, TipId};
+    use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+    use std::sync::OnceLock;
+    use tauri::{AppHandle, Manager};
+    use tauri_plugin_store::StoreExt;
+
+    /// For callers that hold no `AppHandle` of their own (the Flare thread,
+    /// local processing, the uploader). Set at launch by `talk::init`.
+    static APP: OnceLock<AppHandle> = OnceLock::new();
+
+    /// Store key: Show takes whose paste was sent, ever (DictateIntro).
+    pub(crate) const SHOW_PASTES_STORE: &str = "tips_show_pastes";
+    /// Store key: pastes of either kind that were sent, ever
+    /// (ClipboardHistory).
+    pub(crate) const PASTES_STORE: &str = "tips_pastes";
+
+    /// TalkIntro after setup's last button.
+    const SETUP_DONE_MS: u64 = 2_000;
+    /// TalkIntro on the first launch of an install that finished setup on
+    /// an earlier version.
+    const LAUNCH_MS: u64 = 20_000;
+    /// TalkHandsFree: after a hold at least this long, double-tap would
+    /// have saved holding the key.
+    const LONG_HOLD_MS: u64 = 8_000;
+    /// TalkHandsFreeStop: almost at once, after a double tap that Esc
+    /// throws away straight after has had its chance.
+    const HANDS_FREE_TIP_MS: u64 = 250;
+    /// The tip after a paste waits this long, so the paste has landed.
+    const AFTER_PASTE_MS: u64 = 1_500;
+
+    /// The talk take the tips know about. Set when a take starts; it never
+    /// outlives the take's session (`take_ended`).
+    #[derive(Clone, Copy, Debug)]
+    struct Take {
+        seq: u64,
+        kind: TalkKind,
+        mode: TalkMode,
+        started: std::time::Instant,
+        /// Flare was used during this take.
+        pointed: bool,
+        /// Set when the key ended a hold: how long it was held.
+        held_ms: Option<u64>,
+        /// Flare could draw during this take (read as it stopped).
+        could_point: bool,
+    }
+
+    static TAKE: parking_lot::Mutex<Option<Take>> = parking_lot::Mutex::new(None);
+    /// The take that ended last, for its paste (which can come after the
+    /// session is gone).
+    static LAST: parking_lot::Mutex<Option<Take>> = parking_lot::Mutex::new(None);
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    /// Tips already marked seen in this run, one bit each, so a lesson
+    /// learned again does not write the store again.
+    static MARKED: AtomicU16 = AtomicU16::new(0);
+    /// Recordings started from the recorder, the only ones RecordDone is
+    /// for. A few at most.
+    static USER_TAKES: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+    const USER_TAKES_MAX: usize = 8;
+
+    pub(crate) fn init(app: &AppHandle) {
+        let _ = APP.set(app.clone());
+    }
+
+    /// Records `tip` as learned, off the caller's thread, once per run.
+    fn seen(app: &AppHandle, tip: TipId) {
+        let Some(index) = TipId::ALL.iter().position(|t| *t == tip) else {
+            return;
+        };
+        let bit = 1u16 << index;
+        if MARKED.fetch_or(bit, Ordering::SeqCst) & bit != 0 {
+            return;
+        }
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || tips::mark_seen(&app, tip));
+    }
+
+    /// Nothing is recording and no talk take runs.
+    fn idle(app: &AppHandle) -> bool {
+        !super::take_in_progress()
+            && app
+                .try_state::<crate::recording::RecordingController>()
+                .is_none_or(|rec| rec.dto().phase == crate::types::RecordingPhase::Idle)
+    }
+
+    /// The take numbered `seq` is still the one running, still live, and
+    /// `test` holds for it.
+    fn still(seq: u64, test: impl Fn(&Take) -> bool) -> bool {
+        TAKE.lock().as_ref().is_some_and(|t| t.seq == seq && test(t)) && super::take_live()
+    }
+
+    // ----- Setup -----
+
+    /// Setup's last button: the talk intro, about 2 s later.
+    pub(crate) fn setup_finished(app: &AppHandle) {
+        intro_after(app, SETUP_DONE_MS);
+    }
+
+    /// A launch of an install whose setup is done: the talk intro for an
+    /// install that finished setup before tips existed, about 20 s in. Once:
+    /// after it shows it is seen. Skipped (and tried on the next launch)
+    /// when a take or recording runs then.
+    pub(crate) fn launched_after_setup(app: &AppHandle) {
+        intro_after(app, LAUNCH_MS);
+    }
+
+    fn intro_after(app: &AppHandle, delay_ms: u64) {
+        // No talk in this build (Clipy Local on Windows, Linux on Wayland).
+        if !super::supported_here() || !tips::wanted(app, TipId::TalkIntro) {
+            return;
+        }
+        let check = app.clone();
+        tips::offer_after(app, TipId::TalkIntro, delay_ms, move || idle(&check));
+    }
+
+    // ----- Talk takes -----
+
+    /// The key watcher began a take (`try_begin` returned true).
+    pub(crate) fn take_started(app: &AppHandle, kind: TalkKind, mode: TalkMode, show_key: TalkKey) {
+        let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+        tips::note_take_kind(kind == TalkKind::Dictate);
+        *TAKE.lock() = Some(Take {
+            seq,
+            kind,
+            mode,
+            started: std::time::Instant::now(),
+            pointed: false,
+            held_ms: None,
+            could_point: kind == TalkKind::Show && point_tip_applies(show_key),
+        });
+        // They found the key on their own.
+        match kind {
+            TalkKind::Show => seen(app, TipId::TalkIntro),
+            TalkKind::Dictate => seen(app, TipId::DictateIntro),
+        }
+        // No card while they talk: the tips for this take come after its
+        // paste (`pasted`). The one exception is how to stop hands-free.
+        if mode == TalkMode::HandsFree {
+            hands_free(app, seq);
+        }
+    }
+
+    /// The key ended the take (release, or the stop press of hands-free),
+    /// before the paste. Records how long a hold was held, and whether
+    /// Flare could draw (not on X11 without a compositor).
+    pub(crate) fn take_stopping() {
+        let could_draw = crate::commands::recording_owns_cursor_trail();
+        if let Some(take) = TAKE.lock().as_mut() {
+            if take.mode == TalkMode::Hold && take.held_ms.is_none() {
+                take.held_ms = Some(take.started.elapsed().as_millis() as u64);
+            }
+            take.could_point &= could_draw;
+        }
+    }
+
+    /// A hold turned hands-free with key + Space.
+    pub(crate) fn went_hands_free(app: &AppHandle) {
+        let seq = {
+            let mut take = TAKE.lock();
+            let Some(take) = take.as_mut() else {
+                return;
+            };
+            take.mode = TalkMode::HandsFree;
+            take.seq
+        };
+        hands_free(app, seq);
+    }
+
+    fn hands_free(app: &AppHandle, seq: u64) {
+        seen(app, TipId::TalkHandsFree);
+        if tips::wanted(app, TipId::TalkHandsFreeStop) {
+            tips::offer_after(app, TipId::TalkHandsFreeStop, HANDS_FREE_TIP_MS, move || {
+                still(seq, |t| t.mode == TalkMode::HandsFree)
+            });
+        }
+    }
+
+    /// Flare began (Control went down) during a recording. Called from the
+    /// Flare thread on the press only.
+    pub(crate) fn flare_started() {
+        let first = {
+            let mut take = TAKE.lock();
+            match take.as_mut() {
+                Some(take) if take.kind == TalkKind::Show && !take.pointed => {
+                    take.pointed = true;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if first && super::show_take_in_progress() {
+            if let Some(app) = APP.get() {
+                seen(app, TipId::TalkPoint);
+            }
+        }
+    }
+
+    /// The take's session is gone.
+    pub(crate) fn take_ended() {
+        let take = TAKE.lock().take();
+        if take.is_some() {
+            *LAST.lock() = take;
+        }
+    }
+
+    /// The take a paste belongs to: the running one, or the one that just
+    /// ended.
+    fn take_for_paste(kind: TalkKind) -> Option<Take> {
+        let take = TAKE.lock().or(*LAST.lock());
+        take.filter(|t| t.kind == kind)
+    }
+
+    /// A take's paste. `pasted`: the keystroke was sent
+    /// (`paste_fallback::deliver`).
+    pub(crate) fn pasted(app: &AppHandle, kind: TalkKind, pasted: bool) {
+        if !pasted {
+            return;
+        }
+        if !TipId::ALL.iter().any(|tip| tips::wanted(app, *tip)) {
+            return;
+        }
+        let take = take_for_paste(kind);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let counter = app.clone();
+            let Ok((counts, dictate_on, clipboard_on)) = tauri::async_runtime::spawn_blocking(move || {
+                (
+                    count_paste(&counter, kind),
+                    talk_keys(&counter).1 != TalkKey::Off,
+                    crate::clipboard_history::is_enabled(&counter),
+                )
+            })
+            .await
+            else {
+                return;
+            };
+            let after = TakeSummary {
+                held_ms: take.and_then(|t| t.held_ms),
+                pointed: take.is_some_and(|t| t.pointed),
+                could_point: take.is_some_and(|t| t.could_point),
+            };
+            let candidates = tips_after_paste(kind, counts, after, dictate_on, clipboard_on);
+            tokio::time::sleep(std::time::Duration::from_millis(AFTER_PASTE_MS)).await;
+            tips::offer_first(&app, &candidates);
+        });
+    }
+
+    /// Adds this paste to the stored counts and returns them.
+    fn count_paste(app: &AppHandle, kind: TalkKind) -> PasteCounts {
+        let Ok(store) = app.store(crate::commands::SETTINGS_STORE) else {
+            return PasteCounts::default();
+        };
+        let read = |key: &str| {
+            store
+                .get(key)
+                .and_then(|v| v.as_u64())
+                .map_or(0, |n| u32::try_from(n).unwrap_or(u32::MAX))
+        };
+        let counts = next_counts(
+            PasteCounts {
+                show: read(SHOW_PASTES_STORE),
+                all: read(PASTES_STORE),
+            },
+            kind,
+        );
+        store.set(SHOW_PASTES_STORE, serde_json::json!(counts.show));
+        store.set(PASTES_STORE, serde_json::json!(counts.all));
+        if let Err(err) = store.save() {
+            tracing::debug!("tips paste count not saved: {err}");
+        }
+        counts
+    }
+
+    // ----- Screen recordings -----
+
+    /// A recording the user started from the recorder is recording (the
+    /// countdown is over). `camera_only`: a camera take, not the screen.
+    pub(crate) fn recording_started(app: &AppHandle, recording_id: &str, camera_only: bool) {
+        if camera_only {
+            return;
+        }
+        if tips::wanted(app, TipId::RecordStart) {
+            tips::offer(app, TipId::RecordStart);
+        }
+        if tips::wanted(app, TipId::RecordDone) {
+            let mut takes = USER_TAKES.lock();
+            if takes.len() >= USER_TAKES_MAX {
+                takes.remove(0);
+            }
+            takes.push(recording_id.to_string());
+        }
+    }
+
+    /// A recording is done: a Local take finished processing (`local`), or an
+    /// Instant take finished uploading. Only a take `recording_started` saw
+    /// offers RecordDone.
+    pub(crate) fn recording_finished(recording_id: &str, local: bool) {
+        let ours = {
+            let mut takes = USER_TAKES.lock();
+            match takes.iter().position(|id| id == recording_id) {
+                Some(at) => {
+                    takes.remove(at);
+                    true
+                }
+                None => false,
+            }
+        };
+        if ours {
+            if let Some(app) = APP.get() {
+                tips::note_recording_local(local);
+                tips::offer(app, TipId::RecordDone);
+            }
+        }
+    }
+
+    // ----- Pure decisions -----
+
+    /// Pastes sent so far, ever.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct PasteCounts {
+        pub show: u32,
+        pub all: u32,
+    }
+
+    pub(crate) fn next_counts(counts: PasteCounts, kind: TalkKind) -> PasteCounts {
+        PasteCounts {
+            show: counts.show.saturating_add(u32::from(kind == TalkKind::Show)),
+            all: counts.all.saturating_add(1),
+        }
+    }
+
+    /// What the take behind a paste did.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub(crate) struct TakeSummary {
+        /// A hold, and how long the key was held.
+        pub held_ms: Option<u64>,
+        /// Flare was used.
+        pub pointed: bool,
+        /// A Show take where Flare could draw and the key is not Control.
+        pub could_point: bool,
+    }
+
+    /// The tips a sent paste may offer, in order: the first one not seen
+    /// yet is the only one offered (`tips::offer_first`), so the lessons
+    /// come one at a time, each when it fits what the user just did.
+    /// `counts` includes this paste.
+    /// - Show: what was pasted (first paste); hands-free after a long
+    ///   hold; pointing from the second Show take that did not point; the
+    ///   Dictate key from the third Show paste.
+    /// - Dictate: that it learns from edits (first dictation); hands-free
+    ///   after a long hold.
+    /// - Either: clipboard history from the fourth paste.
+    pub(crate) fn tips_after_paste(
+        kind: TalkKind,
+        counts: PasteCounts,
+        take: TakeSummary,
+        dictate_on: bool,
+        clipboard_on: bool,
+    ) -> Vec<TipId> {
+        let long_hold = take.held_ms.is_some_and(|ms| ms >= LONG_HOLD_MS);
+        let mut tips = Vec::new();
+        match kind {
+            TalkKind::Show => {
+                tips.push(TipId::TalkPasted);
+                if long_hold {
+                    tips.push(TipId::TalkHandsFree);
+                }
+                if counts.show >= 2 && take.could_point && !take.pointed {
+                    tips.push(TipId::TalkPoint);
+                }
+                if counts.show >= 3 && dictate_on {
+                    tips.push(TipId::DictateIntro);
+                }
+            }
+            TalkKind::Dictate => {
+                tips.push(TipId::DictateLearns);
+                if long_hold {
+                    tips.push(TipId::TalkHandsFree);
+                }
+            }
+        }
+        if counts.all >= 4 && clipboard_on {
+            tips.push(TipId::ClipboardHistory);
+        }
+        tips
+    }
+
+    /// Whether "hold Control to point" fits: not when the show key is a
+    /// Control key itself (holding it to talk already is Control).
+    pub(crate) fn point_tip_applies(show_key: TalkKey) -> bool {
+        !matches!(show_key, TalkKey::Control | TalkKey::RightControl)
+    }
+
+    /// Whether this reading turned a running hold into hands-free (key +
+    /// Space during a hold): the tracker reports no action for it.
+    pub(crate) fn became_hands_free(
+        before: Option<TalkMode>,
+        after: Option<TalkMode>,
+        action: Option<TalkAction>,
+    ) -> bool {
+        action.is_none() && before == Some(TalkMode::Hold) && after == Some(TalkMode::HandsFree)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::talk::{TalkKeys, TalkTracker};
+
+        #[test]
+        fn counts_add_a_show_paste_to_both_and_a_dictation_to_all_only() {
+            let start = PasteCounts { show: 1, all: 4 };
+            assert_eq!(next_counts(start, TalkKind::Show), PasteCounts { show: 2, all: 5 });
+            assert_eq!(next_counts(start, TalkKind::Dictate), PasteCounts { show: 1, all: 5 });
+            let full = PasteCounts {
+                show: u32::MAX,
+                all: u32::MAX,
+            };
+            assert_eq!(next_counts(full, TalkKind::Show), full);
+        }
+
+        fn show(counts: PasteCounts, take: TakeSummary) -> Vec<TipId> {
+            tips_after_paste(TalkKind::Show, counts, take, true, true)
+        }
+
+        const SHORT: TakeSummary = TakeSummary {
+            held_ms: Some(2_000),
+            pointed: false,
+            could_point: true,
+        };
+
+        #[test]
+        fn a_show_paste_explains_the_paste_first() {
+            let first = PasteCounts { show: 1, all: 1 };
+            assert_eq!(show(first, SHORT), vec![TipId::TalkPasted]);
+        }
+
+        #[test]
+        fn hands_free_comes_only_after_a_long_hold() {
+            let counts = PasteCounts { show: 1, all: 1 };
+            let long = TakeSummary {
+                held_ms: Some(LONG_HOLD_MS),
+                ..SHORT
+            };
+            assert!(show(counts, long).contains(&TipId::TalkHandsFree));
+            assert!(!show(counts, SHORT).contains(&TipId::TalkHandsFree));
+            // A hands-free take has no hold time.
+            let free = TakeSummary { held_ms: None, ..SHORT };
+            assert!(!show(counts, free).contains(&TipId::TalkHandsFree));
+            let dictation = tips_after_paste(TalkKind::Dictate, counts, long, true, true);
+            assert_eq!(dictation, vec![TipId::DictateLearns, TipId::TalkHandsFree]);
+        }
+
+        #[test]
+        fn pointing_from_the_second_show_take_that_did_not_point() {
+            let first = PasteCounts { show: 1, all: 1 };
+            let second = PasteCounts { show: 2, all: 2 };
+            assert!(!show(first, SHORT).contains(&TipId::TalkPoint));
+            assert!(show(second, SHORT).contains(&TipId::TalkPoint));
+            let pointed = TakeSummary { pointed: true, ..SHORT };
+            assert!(!show(second, pointed).contains(&TipId::TalkPoint));
+            let cannot = TakeSummary { could_point: false, ..SHORT };
+            assert!(!show(second, cannot).contains(&TipId::TalkPoint));
+        }
+
+        #[test]
+        fn the_dictate_key_from_the_third_show_paste_when_it_is_on() {
+            let third = PasteCounts { show: 3, all: 3 };
+            assert!(show(third, SHORT).contains(&TipId::DictateIntro));
+            assert!(!show(PasteCounts { show: 2, all: 2 }, SHORT).contains(&TipId::DictateIntro));
+            let off = tips_after_paste(TalkKind::Show, third, SHORT, false, true);
+            assert!(!off.contains(&TipId::DictateIntro));
+            let dictation = tips_after_paste(TalkKind::Dictate, PasteCounts { show: 5, all: 6 }, SHORT, true, true);
+            assert!(!dictation.contains(&TipId::DictateIntro));
+        }
+
+        #[test]
+        fn clipboard_history_from_the_fourth_paste_when_it_is_on() {
+            let fourth = PasteCounts { show: 0, all: 4 };
+            assert_eq!(
+                tips_after_paste(TalkKind::Dictate, fourth, SHORT, true, true),
+                vec![TipId::DictateLearns, TipId::ClipboardHistory]
+            );
+            assert_eq!(
+                tips_after_paste(TalkKind::Dictate, fourth, SHORT, true, false),
+                vec![TipId::DictateLearns]
+            );
+            let third = PasteCounts { show: 0, all: 3 };
+            assert!(!tips_after_paste(TalkKind::Dictate, third, SHORT, true, true).contains(&TipId::ClipboardHistory));
+        }
+
+        #[test]
+        fn the_list_keeps_the_order_lessons_are_learned_in() {
+            // Everything applies: the earlier lessons come first, and only
+            // the first unseen one is offered.
+            let counts = PasteCounts { show: 9, all: 9 };
+            let long = TakeSummary {
+                held_ms: Some(LONG_HOLD_MS + 1),
+                ..SHORT
+            };
+            assert_eq!(
+                show(counts, long),
+                vec![
+                    TipId::TalkPasted,
+                    TipId::TalkHandsFree,
+                    TipId::TalkPoint,
+                    TipId::DictateIntro,
+                    TipId::ClipboardHistory,
+                ]
+            );
+        }
+
+        #[test]
+        fn pointing_is_not_suggested_when_the_show_key_is_control() {
+            assert!(point_tip_applies(TalkKey::Option));
+            assert!(point_tip_applies(TalkKey::RightShift));
+            assert!(!point_tip_applies(TalkKey::Control));
+            assert!(!point_tip_applies(TalkKey::RightControl));
+        }
+
+        fn reading(trigger: bool, space: bool) -> TalkKeys {
+            TalkKeys {
+                trigger,
+                space,
+                ..TalkKeys::default()
+            }
+        }
+
+        #[test]
+        fn key_and_space_during_a_hold_is_seen_as_turning_hands_free() {
+            let mut tracker = TalkTracker::for_kind(TalkKind::Show);
+            assert_eq!(tracker.update(reading(true, false), 0), None);
+            let before = tracker.active();
+            let action = tracker.update(reading(true, false), super::super::HOLD_START_MS);
+            assert_eq!(action, Some(TalkAction::Start(TalkMode::Hold)));
+            assert!(!became_hands_free(before, tracker.active(), action), "a hold starting");
+            let before = tracker.active();
+            let action = tracker.update(reading(true, true), 600);
+            assert!(became_hands_free(before, tracker.active(), action));
+            // The next reading changes nothing.
+            let before = tracker.active();
+            let action = tracker.update(reading(true, true), 615);
+            assert!(!became_hands_free(before, tracker.active(), action));
+        }
+
+        #[test]
+        fn a_take_started_hands_free_is_not_a_hold_turning_hands_free() {
+            let start = Some(TalkAction::Start(TalkMode::HandsFree));
+            assert!(!became_hands_free(None, Some(TalkMode::HandsFree), start));
+            assert!(!became_hands_free(Some(TalkMode::Hold), None, Some(TalkAction::Stop)));
+            assert!(!became_hands_free(Some(TalkMode::Hold), Some(TalkMode::Hold), None));
+        }
+    }
 }
 
 // CGEventFlags: the generic modifier masks, and the device-dependent bits
@@ -1215,7 +1826,11 @@ async fn deliver(
     target: Option<crate::clipboard_history::PasteTarget>,
     released_in: Option<crate::clipboard_history::PasteTarget>,
 ) -> bool {
-    crate::paste_fallback::deliver(app, kind, text, target, released_in).await
+    let pasted = crate::paste_fallback::deliver(app, kind, text, target, released_in)
+        .await
+        .0;
+    tip_triggers::pasted(app, kind, pasted);
+    pasted
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -1845,8 +2460,16 @@ mod mac {
         SESSION.lock().is_some()
     }
 
-    fn session_kind() -> Option<TalkKind> {
+    pub(super) fn session_kind() -> Option<TalkKind> {
         SESSION.lock().as_ref().map(|s| s.kind)
+    }
+
+    /// The take runs and nothing has asked it to end yet (`talk::take_live`).
+    pub(super) fn session_live() -> bool {
+        SESSION
+            .lock()
+            .as_ref()
+            .is_some_and(|s| s.phase != Phase::Finishing && s.pending.is_none())
     }
 
     /// A press that did not end the running hands-free take: logged and
@@ -1875,6 +2498,7 @@ mod mac {
     /// goes, in case it was a dictation.
     fn clear_session(app: &AppHandle) {
         *SESSION.lock() = None;
+        super::tip_triggers::take_ended();
         crate::dictation::pill::hide(app);
         crate::commands::FLARE_SUPPRESSED.store(false, Ordering::SeqCst);
         // Normally already resumed in `finish` once the take stopped; this
@@ -2064,6 +2688,9 @@ mod mac {
                 read.space |= space_hands_free(keys[i]) && spaces[i].as_ref().is_some_and(|f| f.pressed());
                 let mode = trackers[i].active();
                 let action = trackers[i].update(read, now_ms);
+                if in_take && super::tip_triggers::became_hands_free(mode, trackers[i].active(), action) {
+                    super::tip_triggers::went_hands_free(&app);
+                }
                 if let Some(ignored) = trackers[i].take_ignored_stop() {
                     note_ignored_stop(kind, ignored);
                 }
@@ -2080,11 +2707,15 @@ mod mac {
                             trackers[i].clear_active();
                         } else {
                             tracing::info!(?mode, ?kind, "talk take starting");
+                            super::tip_triggers::take_started(&app, kind, mode, keys[0]);
                             trackers[1 - i].hold_off();
                             break;
                         }
                     }
-                    Some(TalkAction::Stop) => request_end(&app, End::Stop),
+                    Some(TalkAction::Stop) => {
+                        super::tip_triggers::take_stopping();
+                        request_end(&app, End::Stop);
+                    }
                     Some(TalkAction::Cancel) => request_end(&app, End::Cancel),
                     None => {}
                 }
@@ -2200,6 +2831,10 @@ mod mac {
             // Dictation is started by holding Control, which would otherwise
             // paint Flare over the screen for the whole take.
             crate::commands::FLARE_SUPPRESSED.store(kind == TalkKind::Dictate, Ordering::SeqCst);
+            let target = crate::clipboard_history::frontmost_target();
+            // The window it started in, so the paste returns there even
+            // after the user clicked elsewhere to show something.
+            crate::clipboard_history::remember_talk_window(target);
             *guard = Some(Session {
                 kind,
                 phase: Phase::Starting,
@@ -2208,7 +2843,7 @@ mod mac {
                 capture: None,
                 language: None,
                 // Read before anything can take focus.
-                target: crate::clipboard_history::frontmost_target(),
+                target,
                 released_in: None,
                 started: Instant::now(),
                 pending: None,
@@ -2320,8 +2955,11 @@ mod mac {
         let source = Some(CaptureSourceDto::Display {
             id: display_under_pointer(),
         });
+        // The resolution picked in the recorder applies here too: a Show
+        // take used to ignore it and record the display at full size.
         let video = crate::types::VideoOptionsDto {
             follow_pointer: true,
+            max_height: settings.video.max_height,
             ..Default::default()
         };
         let recording_id = app
@@ -2817,7 +3455,11 @@ mod mac {
             );
             return;
         };
-        let pasted = crate::paste_fallback::deliver(app, kind, &text, target, released_in).await;
+        // The app the paste went to, which can be the one the key was let
+        // go in rather than the one the take started in.
+        let (pasted, target) =
+            crate::paste_fallback::deliver(app, kind, &text, target, released_in).await;
+        super::tip_triggers::pasted(app, kind, pasted);
         if let Some(words) = words.map(str::trim).filter(|w| pasted && !w.is_empty()) {
             // "Learn from my edits": watch the field for corrections to the
             // words (never the path line). Does nothing unless the user
@@ -2908,8 +3550,16 @@ mod win {
         SESSION.lock().is_some()
     }
 
-    fn session_kind() -> Option<TalkKind> {
+    pub(super) fn session_kind() -> Option<TalkKind> {
         SESSION.lock().as_ref().map(|s| s.kind)
+    }
+
+    /// The take runs and nothing has asked it to end yet (`talk::take_live`).
+    pub(super) fn session_live() -> bool {
+        SESSION
+            .lock()
+            .as_ref()
+            .is_some_and(|s| s.phase != Phase::Finishing && s.pending.is_none())
     }
 
     /// A press that did not end the running hands-free take: logged and
@@ -2940,6 +3590,7 @@ mod win {
 
     fn clear_session(app: &AppHandle) {
         *SESSION.lock() = None;
+        super::tip_triggers::take_ended();
         crate::dictation::pill::hide(app);
         crate::commands::FLARE_SUPPRESSED.store(false, Ordering::SeqCst);
     }
@@ -3069,6 +3720,9 @@ mod win {
                 read.space |= space_hands_free(keys[i]) && spaces[i].as_ref().is_some_and(|f| f.pressed());
                 let mode = trackers[i].active();
                 let action = trackers[i].update(read, now_ms);
+                if in_take && super::tip_triggers::became_hands_free(mode, trackers[i].active(), action) {
+                    super::tip_triggers::went_hands_free(&app);
+                }
                 if let Some(ignored) = trackers[i].take_ignored_stop() {
                     note_ignored_stop(kind, ignored);
                 }
@@ -3083,12 +3737,16 @@ mod win {
                     Some(TalkAction::Start(mode)) => {
                         if try_begin(&app, kind) {
                             tracing::info!(?mode, ?kind, "talk take starting");
+                            super::tip_triggers::take_started(&app, kind, mode, keys[0]);
                             trackers[1 - i].hold_off();
                             break;
                         }
                         trackers[i].clear_active();
                     }
-                    Some(TalkAction::Stop) => request_end(&app, End::Stop),
+                    Some(TalkAction::Stop) => {
+                        super::tip_triggers::take_stopping();
+                        request_end(&app, End::Stop);
+                    }
                     Some(TalkAction::Cancel) => request_end(&app, End::Cancel),
                     None => {}
                 }
@@ -3215,6 +3873,10 @@ mod win {
             };
             // A Ctrl dictate key would otherwise paint Flare.
             crate::commands::FLARE_SUPPRESSED.store(kind == TalkKind::Dictate, Ordering::SeqCst);
+            let target = crate::clipboard_history::frontmost_target();
+            // The window it started in, so the paste returns there even
+            // after the user clicked elsewhere to show something.
+            crate::clipboard_history::remember_talk_window(target);
             *guard = Some(Session {
                 kind,
                 phase: Phase::Starting,
@@ -3223,7 +3885,7 @@ mod win {
                 capture: None,
                 model,
                 // Read before anything can take focus.
-                target: crate::clipboard_history::frontmost_target(),
+                target,
                 released_in: None,
                 started: Instant::now(),
                 pending: None,
@@ -3561,11 +4223,16 @@ mod win {
                 return;
             }
         }
-        let words = match wait_for_words(dir, WORDS_WAIT).await {
+        // Words come only once the stopped take is transcribed; show that
+        // something is happening while the paste waits for them.
+        crate::dictation::pill::show(app);
+        crate::dictation::pill::working(app);
+        let words = match wait_for_words(dir, WORDS_WAIT_AFTER_STOP).await {
             Words::Done(words) => words,
             // The path is pasted without the words; the AREC fills in.
             Words::NotReady => None,
         };
+        crate::dictation::pill::hide(app);
         if let Some(text) = compose_paste(TalkKind::Show, words.as_deref(), &arec_of(dir)) {
             deliver(app, TalkKind::Show, &text, target, released_in).await;
         }

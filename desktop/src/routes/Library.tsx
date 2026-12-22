@@ -21,6 +21,7 @@ import {
 import { formatLocalRecordingBytes } from "../lib/byteSize";
 import { LOCAL_EDITION } from "../lib/edition";
 import { byPlatform, deviceName, isMacOS, isWindows } from "../lib/platform";
+import { canExportLocal, suggestedName } from "../lib/localExport";
 import { followSystemLook } from "../lib/recorderLook";
 import { groupTranscriptLines } from "../lib/transcriptLines";
 import { useRecordingVideoSrc } from "../lib/recordingVideo";
@@ -56,17 +57,7 @@ export function clock(ms: number): string {
   return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
 }
 
-/**
- * The name Save video and Export suggest: the agent's title when there is
- * one, then a sortable date, so three recordings sent together are three
- * different files. Rust makes it safe as a file name.
- */
-export function suggestedName(row: { title: string | null; updatedAtMs: number }): string {
-  const d = new Date(row.updatedAtMs);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}`;
-  return `${row.title?.trim() || "Clipy recording"} ${stamp}`;
-}
+export { suggestedName } from "../lib/localExport";
 
 /**
  * Lower case, curly quotes made straight, white space collapsed. Rust's
@@ -711,10 +702,10 @@ function RecordingDetail({ row, onChanged }: { row: LocalLibraryRowDto; onChange
             {copied === "path" ? t("actions.copied") : t("actions.copyArecPath")}
           </ActionButton>
         )}
-        <ActionButton icon="video" onClick={() => void save("video")} disabled={busy !== null || !row.videoPath || !row.sealed}>
+        <ActionButton icon="video" onClick={() => void save("video")} disabled={busy !== null || !canExportLocal("video", { stage: status, sealed: row.sealed, hasVideo: Boolean(row.videoPath) })}>
           {busy === "video" ? t("actions.saving") : t("actions.saveVideo")}
         </ActionButton>
-        <ActionButton icon="paste" onClick={() => void save("zip")} disabled={busy !== null || !done || !row.sealed}>
+        <ActionButton icon="paste" onClick={() => void save("zip")} disabled={busy !== null || !canExportLocal("zip", { stage: status, sealed: row.sealed })}>
           {busy === "zip" ? t("actions.exporting") : t("actions.exportZip")}
         </ActionButton>
         <ActionButton

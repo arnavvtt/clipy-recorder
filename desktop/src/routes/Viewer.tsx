@@ -25,12 +25,14 @@ import {
   readLocalRecording,
   renameLocalRecording,
   revealLocalRecordingFile,
+  exportLocalRecordingZip,
   saveLocalRecordingVideo,
   showLocalLibrary,
   updateOpenLocalArec,
   type LocalRecordingDto,
 } from "../lib/bridge";
-import { suggestedName } from "./Library";
+import { canExportLocal, suggestedName } from "../lib/localExport";
+import { limitLocalTitle } from "../lib/localTitle";
 import { useRecordingVideoSrc } from "../lib/recordingVideo";
 
 function clock(ms: number): string {
@@ -109,6 +111,8 @@ export default function Viewer() {
   const [copied, setCopied] = useState(false);
   const [transcriptCopied, setTranscriptCopied] = useState(false);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "failed">("idle");
+  const [zipState, setZipState] = useState<"idle" | "exporting" | "exported" | "failed">("idle");
+  const [exportError, setExportError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeMatchIndex, setActiveMatchIndex] = useState(0);
   const [autoOpen, setAutoOpen] = useState<"on" | "turningOff" | "off" | "dismissed">("on");
@@ -398,6 +402,29 @@ export default function Viewer() {
     }
   };
 
+  // One .zip with the video, recording.arec and its screenshots, so someone
+  // else's AI agent gets the whole recording. Shown in its folder after.
+  const exportZip = async () => {
+    if (!recording) return;
+    setZipState("exporting");
+    setExportError(null);
+    try {
+      const saved = await exportLocalRecordingZip(
+        recording.id,
+        suggestedName({ title: recording.title ?? null, updatedAtMs: recording.recordedAtMs || Date.now() }),
+      );
+      setZipState(saved ? "exported" : "idle");
+      if (saved) {
+        void revealLocalRecordingFile(saved.path).catch(() => {});
+        window.setTimeout(() => setZipState("idle"), 2500);
+      }
+    } catch (err) {
+      setZipState("failed");
+      setExportError(String(err));
+      window.setTimeout(() => setZipState("idle"), 4000);
+    }
+  };
+
   const stopOpening = async () => {
     setAutoOpen("turningOff");
     try {
@@ -489,7 +516,7 @@ export default function Viewer() {
                 disabled={savingRename}
                 aria-label={t("renameLabel")}
                 placeholder={t("renamePlaceholder")}
-                onChange={(e) => setRenameDraft(e.target.value)}
+                onChange={(e) => setRenameDraft(limitLocalTitle(e.target.value))}
                 onKeyDown={(e) => {
                   if (e.key === "Escape") {
                     e.preventDefault();
@@ -517,7 +544,20 @@ export default function Viewer() {
             </form>
           ) : (
             <div className="flex min-w-0 items-center gap-2">
-              <p className="truncate text-[15px] font-semibold" title={displayTitle}>{displayTitle}</p>
+              {canRename ? (
+                // Clicking the title renames it too; the Rename button beside
+                // it stays for anyone who does not think to click a heading.
+                <button
+                  type="button"
+                  onClick={startRename}
+                  title={t("rename")}
+                  className="min-w-0 cursor-text truncate rounded-md text-left text-[15px] font-semibold hover:bg-row focus:outline-none focus-visible:ring-2 focus-visible:ring-flash-500/50"
+                >
+                  {displayTitle}
+                </button>
+              ) : (
+                <p className="truncate text-[15px] font-semibold" title={displayTitle}>{displayTitle}</p>
+              )}
               {canRename && (
                 <button
                   type="button"
@@ -557,10 +597,20 @@ export default function Viewer() {
         <button
           type="button"
           onClick={() => void saveVideo()}
-          disabled={saveState === "saving"}
+          disabled={saveState === "saving" || !canExportLocal("video", recording)}
+          title={t("saveVideoHint")}
           className="rounded-full bg-row px-4 py-2 text-[13px] font-semibold hover:bg-row-hover disabled:opacity-50"
         >
           {saveState === "saving" ? t("saving") : saveState === "saved" ? t("saved") : saveState === "failed" ? t("saveFailed") : t("saveVideo")}
+        </button>
+        <button
+          type="button"
+          onClick={() => void exportZip()}
+          disabled={zipState === "exporting" || !canExportLocal("zip", recording)}
+          title={t("exportZipHint")}
+          className="rounded-full bg-row px-4 py-2 text-[13px] font-semibold hover:bg-row-hover disabled:opacity-50"
+        >
+          {zipState === "exporting" ? t("exporting") : zipState === "exported" ? t("exported") : zipState === "failed" ? t("exportFailed") : t("exportZip")}
         </button>
         <button
           type="button"
@@ -623,6 +673,9 @@ export default function Viewer() {
       </header>
 
       <div id="recording-reveal-error" role="alert">
+        {exportError && (
+          <p className="border-b border-subtle px-6 py-2 text-[13px] text-status-error">{exportError}</p>
+        )}
         {revealError && (
           <p className="border-b border-subtle px-6 py-2 text-[13px] text-status-error">{revealError}</p>
         )}

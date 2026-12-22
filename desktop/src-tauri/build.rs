@@ -19,6 +19,8 @@ fn main() {
             .flag("-mmacosx-version-min=12.3")
             .compile("clipy_clipboard");
         println!("cargo:rustc-link-lib=framework=AppKit");
+        // AX focus restore for Talk pastes (clipboard_mac.m).
+        println!("cargo:rustc-link-lib=framework=ApplicationServices");
         println!("cargo:rustc-link-lib=framework=Carbon");
         // Talk and dictation cues played in-process (sound_cue.rs).
         println!("cargo:rerun-if-changed=src/sound_cue_mac.m");

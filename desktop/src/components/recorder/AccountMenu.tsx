@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import type { DesktopUser } from "../../lib/bridge";
 import { deviceName } from "../../lib/platform";
@@ -25,21 +25,74 @@ export function initialsFor(user: Pick<DesktopUser, "name" | "email"> | null): s
 }
 
 function Avatar({ user, isPro, size }: { user: DesktopUser; isPro: boolean; size: number }) {
-  const ring = isPro ? "relative ring-2 ring-surface" : "";
+  const id = useId().replace(/:/g, "");
+  if (!isPro) {
+    return (
+      <span className="inline-flex shrink-0" style={{ width: size, height: size }}>
+        {user.avatar_url ? (
+          <img src={user.avatar_url} alt="" className="h-full w-full rounded-full object-cover" referrerPolicy="no-referrer" />
+        ) : (
+          <span
+            className="flex h-full w-full items-center justify-center rounded-full bg-flash-500 font-bold text-white"
+            style={{ fontSize: Math.round(size * 0.38) }}
+          >
+            {initialsFor(user)}
+          </span>
+        )}
+      </span>
+    );
+  }
+  // The Pro avatar is one SVG: the gradient ring, the gap and the face share
+  // a single coordinate system, so they stay concentric at any display
+  // scaling. Two nested boxes (the earlier fix) still landed a fraction of a
+  // pixel apart at 125% and 150% on Windows: the ring looked cut off at the
+  // bottom right and the initial off centre.
+  const outer = size + 6;
+  const c = outer / 2;
+  const face = size / 2;
   return (
-    <span className="relative inline-flex shrink-0" style={{ width: size, height: size }}>
-      {isPro && <span aria-hidden className="absolute -inset-[3px] rounded-full bg-gradient-flash" />}
+    <svg
+      aria-hidden
+      width={outer}
+      height={outer}
+      viewBox={`0 0 ${outer} ${outer}`}
+      className="shrink-0"
+    >
+      <defs>
+        <linearGradient id={`${id}-ring`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor="#FF4D29" />
+          <stop offset="55%" stopColor="#FF2778" />
+          <stop offset="100%" stopColor="#9B1EFF" />
+        </linearGradient>
+        <clipPath id={`${id}-face`}>
+          <circle cx={c} cy={c} r={face} />
+        </clipPath>
+      </defs>
+      <circle cx={c} cy={c} r={c} fill={`url(#${id}-ring)`} />
+      <circle cx={c} cy={c} r={c - 2} className="fill-surface" />
       {user.avatar_url ? (
-        <img src={user.avatar_url} alt="" className={`h-full w-full rounded-full object-cover ${ring}`} referrerPolicy="no-referrer" />
+        // An HTML <img> inside the SVG keeps referrerPolicy (Google's
+        // avatar host refuses some requests that send a referrer), and
+        // still sits in the SVG's own coordinates.
+        <foreignObject x={c - face} y={c - face} width={size} height={size} clipPath={`url(#${id}-face)`}>
+          <img src={user.avatar_url} alt="" className="block h-full w-full object-cover" referrerPolicy="no-referrer" />
+        </foreignObject>
       ) : (
-        <span
-          className={`flex h-full w-full items-center justify-center rounded-full bg-flash-500 font-bold text-white ${ring}`}
-          style={{ fontSize: Math.round(size * 0.38) }}
-        >
-          {initialsFor(user)}
-        </span>
+        <>
+          <circle cx={c} cy={c} r={face} className="fill-flash-500" />
+          <text
+            x={c}
+            y={c}
+            textAnchor="middle"
+            dominantBaseline="central"
+            className="fill-white font-bold"
+            style={{ fontSize: Math.round(size * 0.38) }}
+          >
+            {initialsFor(user)}
+          </text>
+        </>
       )}
-    </span>
+    </svg>
   );
 }
 

@@ -3553,7 +3553,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
                   />
                 )}
                 <p
-                  className={`min-w-0 flex-1 truncate text-[12px] ${localJob.stage === "failed" ? "text-flash-600" : "text-ink-secondary"}`}
+                  className={`min-w-0 flex-1 text-[12px] ${localJob.stage === "failed" ? "line-clamp-2 break-words text-flash-600" : "truncate text-ink-secondary"}`}
                   title={localJob.message}
                 >
                   {localStageLabel(localJob, t)}

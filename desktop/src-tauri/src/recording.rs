@@ -1495,6 +1495,8 @@ impl RecordingController {
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         let mut instant_upload_cancelled = false;
         #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        let mut instant_upload_blocked: Option<crate::capture::failure::CaptureFailure> = None;
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
         {
             let mode = active.mode;
             match mode {
@@ -1523,6 +1525,13 @@ impl RecordingController {
                                     instant_upload_cancelled = true;
                                 } else {
                                     tracing::error!("uploader finish failed: {message}");
+                                    // A network that refuses Clipy's
+                                    // certificate gets a sentence the user
+                                    // can act on instead of the chain.
+                                    instant_upload_blocked = crate::capture::failure::network_blocked(
+                                        &err,
+                                        crate::capture::failure::NETWORK_BLOCKED_RECOVER,
+                                    );
                                 }
                                 *self.last_upload_outcome.lock() =
                                     Some((recording_id.clone(), Err(message.clone())));
@@ -1619,6 +1628,21 @@ impl RecordingController {
             if instant_upload_cancelled {
                 return Err(anyhow::Error::new(crate::upload::UploadCancelled)
                     .context("recording saved locally but upload did not complete"));
+            }
+            if let Some(blocked) = instant_upload_blocked {
+                // Stop from the recording controls has no error line of its
+                // own, so say it where the user will see it either way.
+                use tauri_plugin_notification::NotificationExt;
+                if let Err(err) = app
+                    .notification()
+                    .builder()
+                    .title(crate::edition::APP_NAME)
+                    .body(crate::i18n::localize_message(blocked.message()))
+                    .show()
+                {
+                    tracing::warn!("network blocked notification failed: {err:#}");
+                }
+                return Err(anyhow::Error::new(blocked));
             }
             bail!("recording saved locally but upload did not complete: {error}");
         }
@@ -1881,7 +1905,16 @@ impl RecordingController {
                 // Offline: say so plainly and keep the file, so the user can
                 // try again once the connection is back. Anything else keeps
                 // its chain.
-                if crate::api_error::is_offline(&err) {
+                if let Some(blocked) = crate::capture::failure::network_blocked(
+                    &err,
+                    if local {
+                        crate::capture::failure::NETWORK_BLOCKED_START
+                    } else {
+                        crate::capture::failure::NETWORK_BLOCKED_RECOVER
+                    },
+                ) {
+                    anyhow::Error::new(blocked)
+                } else if crate::api_error::is_offline(&err) {
                     anyhow::Error::new(crate::capture::failure::CaptureFailure::new(
                         "offline",
                         if local {
@@ -8078,8 +8111,8 @@ async fn start_capture<R: Runtime>(
     Ok(())
 }
 
-/// Hides the paste pop-up (dictated words) and the clipboard picker before a
-/// Linux take reads its first frame. Linux cannot keep a window out of the
+/// Hides the paste pop-up (dictated words), the clipboard picker and a tip
+/// card before a Linux take reads its first frame. Linux cannot keep a window out of the
 /// capture: the pop-up only notices a take on its 250 ms poll and the picker
 /// on the phase event, both too late for a take with no countdown (agent
 /// bridge, Talk Show, countdown 0). Done on the main thread, so the hide has
@@ -8115,6 +8148,19 @@ fn hide_private_windows_for_take<R: Runtime>(app: &AppHandle<R>) {
                 }
             }
             tracing::info!(window = label, "hid a private window before the take's first frame");
+        }
+        // A tip card (`tips.rs`) goes back to its queue and shows after the take.
+        match wry {
+            Some(wry) => {
+                if crate::tips::hide_for_take(wry) {
+                    tracing::info!(window = "tip", "hid a private window before the take's first frame");
+                }
+            }
+            None => {
+                if let Some(window) = app.get_webview_window("tip") {
+                    let _ = window.hide();
+                }
+            }
         }
         if let Some(display) = gtk::gdk::Display::default() {
             display.sync();

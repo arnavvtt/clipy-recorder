@@ -14,7 +14,7 @@ import { getClipyTranscription, setClipyTranscription, type ClipyTranscriptionDt
 import { deviceName, hasAppleSpeech } from "../../lib/platform";
 import { Icon, InlineSelect, SectionTitle, type IconName } from "./ui";
 
-/** Where speech becomes text, for Dictate, Show and recordings alike. */
+/** Where speech becomes text for Dictate and Show. Signed in, recordings always use Clipy cloud. */
 export type Where = "device" | "clipy" | "key";
 
 type Stored = LocalSettingsDto["transcription"];
@@ -39,8 +39,9 @@ function noProvider(): NonNullable<SaveLocalSettingsRequest["transcription"]> {
 }
 
 /**
- * Settings, Transcription, "Transcribe with": one choice for Dictate, Show
- * and recordings. On this Mac runs the speech model listed below; Clipy cloud
+ * Settings, Transcription, "Transcribe with": one choice for Dictate and
+ * Show. Signed in, recordings always go to Clipy cloud, whatever is chosen
+ * here (`own_key::chosen_for_take`). On this Mac runs the speech model listed below; Clipy cloud
  * sends the audio (and the dictionary words) to Clipy, which transcribes it
  * with Deepgram; Your own key sends it to a provider with the user's key.
  * Clipy is its own flag (`set_clipy_transcription`); a provider and its key
@@ -158,6 +159,9 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
   editing.current = keyDirty;
 
   // Windows and Linux: Clipy cloud is the recommended choice, and why.
+  // Where Clipy cloud is offered (the official app), recordings always use it
+  // while signed in, so the copy says "Transcribe with" covers Dictate and Show.
+  const cloud = clipy.supported;
   const recommended = clipy.supported ? clipy.recommended ?? null : null;
   const reason = !recommended
     ? null
@@ -182,7 +186,7 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
       value: "device",
       icon: "laptop",
       title: t("device.title", { device: deviceName }),
-      body: hasAppleSpeech ? t("device.body", { device: deviceName }) : t("device.bodyPc", { device: deviceName }),
+      body: hasAppleSpeech ? t(cloud ? "device.bodyCloud" : "device.body", { device: deviceName }) : t("device.bodyPc", { device: deviceName }),
       cautions: deviceCaution,
     },
     ...(clipy.supported
@@ -201,10 +205,25 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
 
   const fallback = hasAppleSpeech ? t("fallbackMac") : t("fallbackPc", { device: deviceName });
 
+  // Nothing chosen yet: Clipy cloud transcribes until the speech model on
+  // this computer is downloaded, warmed up and fast enough here, then the
+  // model takes over by itself (`model_readiness.rs`). A low-end PC already
+  // says why it stays on the cloud (`reason`).
+  const modelNote =
+    !clipy.on || recommended?.lowEnd
+      ? null
+      : clipy.modelState === "none"
+        ? t("modelNone", { device: deviceName })
+        : clipy.modelState === "checking"
+          ? t("modelChecking")
+          : clipy.modelState === "slow"
+            ? t("modelSlow", { device: deviceName })
+            : null;
+
   return (
     <>
       <SectionTitle>{t("title")}</SectionTitle>
-      <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{t("intro")}</p>
+      <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{t(cloud ? "introCloud" : "intro")}</p>
       <div
         role="radiogroup"
         aria-label={t("title")}
@@ -253,13 +272,14 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
 
       <div className="mx-5 mt-3 rounded-2xl bg-row px-4 py-3 text-[12px] leading-snug text-ink-secondary">
         {where === "device" && (
-          <p>{hasAppleSpeech ? t("device.detail", { device: deviceName }) : t("device.detailPc", { device: deviceName })}</p>
+          <p>{hasAppleSpeech ? t(cloud ? "device.detailCloud" : "device.detail", { device: deviceName }) : t(cloud ? "device.detailPcCloud" : "device.detailPc", { device: deviceName })}</p>
         )}
         {where === "clipy" && (
           <p>
             {t("clipy.detail", { device: deviceName })} {fallback}
           </p>
         )}
+        {where === "clipy" && modelNote && <p className="mt-1.5">{modelNote}</p>}
         {reason && where !== "key" && <p className="mt-1.5">{reason}</p>}
         {where === "key" && (
           <div className="space-y-2">
@@ -280,7 +300,7 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
             </div>
             {providerInfo && (
               <p>
-                {t("key.detail", { provider: providerInfo.name, host: providerInfo.host, device: deviceName })} {fallback}
+                {t(cloud ? "key.detailCloud" : "key.detail", { provider: providerInfo.name, host: providerInfo.host, device: deviceName })} {fallback}
               </p>
             )}
             {providerInfo &&

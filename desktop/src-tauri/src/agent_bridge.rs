@@ -342,8 +342,6 @@ fn external_stop_error() -> Option<String> {
     }
 }
 
-/// Called by upload.rs while building the raw-upload `complete` body.
-
 // ---------------------------------------------------------------------------
 // Wire protocol
 // ---------------------------------------------------------------------------

@@ -112,11 +112,14 @@
       "dontAllow": "不允许"
     },
     "errors": {
+      "localVideoUnreadable": "Clipy 无法读取这段录制的视频文件，因此没有处理它。点击“重试”再试一次。",
       "recordingFileMissing": "Clipy 找不到此录制文件。文件可能已被移动或删除。",
       "revealRecordingFileFailed": "Clipy 无法显示录制文件。请重试。",
       "notSignedIn": "尚未登录",
       "offline": "你已离线。请连接互联网后重试。",
       "offlineRecover": "你已离线。请连接互联网后再次点击“恢复”。",
+      "networkBlocked": "你的网络拦截了 Clipy 的安全连接。这常见于会检查流量的工作网络或 VPN。请换一个网络，或在浏览器中打开 clipy.online 录制。",
+      "networkBlockedRecover": "你的网络拦截了 Clipy 的安全连接。这常见于会检查流量的工作网络或 VPN。录制已保存在这台电脑上：请换一个网络后再次点击“恢复”。",
       "micUnavailable": "麦克风不可用。关闭麦克风即可在没有麦克风的情况下录制。",
       "noScreenFrames": "Clipy 无法捕获你的屏幕，因此录制已停止，没有上传任何内容。请打开“系统设置 > 隐私与安全性 > 录屏”，确认已为 Clipy 开启，然后退出并重新打开 Clipy 再试一次。",
       "noScreenFramesMacos12": "Clipy 已停止这段录制，没有上传任何内容。Clipy Mac 应用在 macOS 13 (Ventura) 或更新版本上录制屏幕。要录制这台 Mac 的屏幕，请使用 Clipy Chrome 扩展或 clipy.online 上的网页录制器。",
@@ -560,7 +563,8 @@
   },
   "recovery": {
     "failed": "无法恢复此录制：{error}",
-    "offline": "你已离线。请连接互联网后再次点击“恢复”。"
+    "offline": "你已离线。请连接互联网后再次点击“恢复”。",
+    "networkBlocked": "你的网络拦截了 Clipy 的安全连接。这常见于会检查流量的工作网络或 VPN。录制已保存在这台电脑上：请换一个网络后再次点击“恢复”。"
   },
   "home": {
     "localStage": {
@@ -893,6 +897,27 @@
     "clearAnnotations": "清除标注",
     "clear": "清除",
     "done": "完成"
+  },
+  "signInHelp": {
+    "trouble": "登录遇到问题？",
+    "body": "Clipy 没有打开？请在浏览器的“你已登录”页面点击“复制登录链接”，然后粘贴到这里。",
+    "label": "登录链接",
+    "placeholder": "clipy://auth?code=…",
+    "submit": "登录",
+    "signingIn": "正在登录…",
+    "paste": "粘贴",
+    "errors": {
+      "notASignInLink": "这不是 Clipy 的登录链接。请从浏览器的“你已登录”页面复制。",
+      "staleLink": "这个链接来自之前的尝试。请从最新的浏览器标签页复制链接。",
+      "emptyClipboard": "剪贴板里还没有登录链接。请先从浏览器复制。",
+      "failed": "Clipy 无法完成登录。请再次打开浏览器并重试。"
+    },
+    "failedReasons": {
+      "certificate": "Clipy 无法安全连接到 clipy.online。这台电脑上的安全软件或工作网络可能正在检查安全连接。请换一个网络试试，或请 IT 团队允许访问 clipy.online。",
+      "unreachable": "Clipy 无法连接到 clipy.online。请检查网络连接、VPN 或防火墙，然后在浏览器中再次点击“打开 Clipy”。",
+      "refused": "这次登录在完成前已过期。请点击“使用 Google 登录”重新开始。",
+      "staleLink": "这个登录链接来自之前的尝试。请点击“使用 Google 登录”重新开始。"
+    }
   },
   "webcam": {
     "effectUnavailable": "摄像头背景效果不可用。请选择“原始”以继续。",

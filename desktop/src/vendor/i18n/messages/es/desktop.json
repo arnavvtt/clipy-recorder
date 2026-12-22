@@ -112,11 +112,14 @@
       "dontAllow": "No permitir"
     },
     "errors": {
+      "localVideoUnreadable": "Clipy no pudo leer el archivo de video de esta grabación, así que no se procesó. Haz clic en Reintentar para volver a intentarlo.",
       "recordingFileMissing": "Clipy no encontró el archivo de esta grabación. Es posible que se haya movido o eliminado.",
       "revealRecordingFileFailed": "Clipy no pudo mostrar el archivo de la grabación. Inténtalo de nuevo.",
       "notSignedIn": "No has iniciado sesión",
       "offline": "Estás sin conexión. Conéctate a internet e inténtalo de nuevo.",
       "offlineRecover": "Estás sin conexión. Conéctate a internet y vuelve a usar Recuperar.",
+      "networkBlocked": "Tu red bloqueó la conexión segura de Clipy. Suele pasar en redes de trabajo o VPN que inspeccionan el tráfico. Prueba con otra red o graba en tu navegador en clipy.online.",
+      "networkBlockedRecover": "Tu red bloqueó la conexión segura de Clipy. Suele pasar en redes de trabajo o VPN que inspeccionan el tráfico. La grabación está guardada en este ordenador: vuelve a usar Recuperar desde otra red.",
       "micUnavailable": "Micrófono no disponible. Desactiva el Micrófono para grabar sin él.",
       "noScreenFrames": "Clipy no pudo capturar tu pantalla, así que la grabación se detuvo y no se subió nada. Abre Ajustes del Sistema > Privacidad y seguridad > Grabación de pantalla, asegúrate de que Clipy esté activado, cierra y vuelve a abrir Clipy, e inténtalo de nuevo.",
       "noScreenFramesMacos12": "Clipy detuvo esta grabación y no se subió nada. La app de Clipy para Mac graba la pantalla en macOS 13 (Ventura) o posterior. Para grabar la pantalla de este Mac, usa la extensión de Clipy para Chrome o el grabador web en clipy.online.",
@@ -560,7 +563,8 @@
   },
   "recovery": {
     "failed": "No se pudo recuperar esta grabación: {error}",
-    "offline": "Estás sin conexión. Conéctate a internet y vuelve a usar Recuperar."
+    "offline": "Estás sin conexión. Conéctate a internet y vuelve a usar Recuperar.",
+    "networkBlocked": "Tu red bloqueó la conexión segura de Clipy. Suele pasar en redes de trabajo o VPN que inspeccionan el tráfico. La grabación está guardada en este ordenador: vuelve a usar Recuperar desde otra red."
   },
   "home": {
     "localStage": {
@@ -893,6 +897,27 @@
     "clearAnnotations": "Borrar anotaciones",
     "clear": "Borrar",
     "done": "Listo"
+  },
+  "signInHelp": {
+    "trouble": "¿Problemas para iniciar sesión?",
+    "body": "¿Clipy no se abrió? En la página \"Has iniciado sesión\" del navegador, haz clic en Copiar enlace de inicio de sesión y pégalo aquí.",
+    "label": "Enlace de inicio de sesión",
+    "placeholder": "clipy://auth?code=…",
+    "submit": "Iniciar sesión",
+    "signingIn": "Iniciando sesión…",
+    "paste": "Pegar",
+    "errors": {
+      "notASignInLink": "Ese no es un enlace de inicio de sesión de Clipy. Cópialo desde la página \"Has iniciado sesión\" del navegador.",
+      "staleLink": "Ese enlace es de un intento anterior. Copia el enlace de la pestaña más reciente del navegador.",
+      "emptyClipboard": "Tu portapapeles aún no tiene un enlace de inicio de sesión. Cópialo primero desde el navegador.",
+      "failed": "Clipy no pudo terminar de iniciar sesión. Abre el navegador de nuevo e inténtalo otra vez."
+    },
+    "failedReasons": {
+      "certificate": "Clipy no pudo conectarse de forma segura a clipy.online. Puede que un programa de seguridad o la red de tu trabajo esté revisando las conexiones seguras. Prueba con otra red o pide a tu equipo de TI que permita clipy.online.",
+      "unreachable": "Clipy no pudo conectarse con clipy.online. Revisa tu conexión a internet, la VPN o el firewall y vuelve a hacer clic en Abrir Clipy en el navegador.",
+      "refused": "Ese inicio de sesión caducó antes de terminar. Haz clic en Iniciar sesión con Google para empezar de nuevo.",
+      "staleLink": "Ese enlace es de un intento anterior. Haz clic en Iniciar sesión con Google para empezar de nuevo."
+    }
   },
   "webcam": {
     "effectUnavailable": "El efecto de fondo de la cámara no está disponible. Elige Original para continuar.",

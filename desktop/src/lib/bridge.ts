@@ -302,6 +302,16 @@ export function beginSignIn(): Promise<void> {
 }
 
 /**
+ * Signs in with a `clipy://auth?code=…&state=…` link the user copied from the
+ * browser's "You're signed in" page, for when the browser could not open the
+ * app. Rejects with `not_a_sign_in_link`, `stale_link`, or the exchange error.
+ */
+export function signInWithPastedLink(url: string): Promise<void> {
+  if (LOCAL_EDITION) return cloudOnly();
+  return invoke<void>("sign_in_with_pasted_link", { url });
+}
+
+/**
  * Dev-only escape hatch. The Rust command is gated on
  * `#[cfg(debug_assertions)]`, so this throws on release builds. The dev
  * Login UI exposes it as a "Paste sign-in URL" input because the dev
@@ -591,6 +601,17 @@ export function onAuthStateChanged(
 ): Promise<UnlistenFn> {
   if (LOCAL_EDITION) return Promise.resolve(() => {});
   return listenIfAvailable<AuthStateDto>("auth-state-changed", (event) => handler(event.payload));
+}
+
+/** Why a sign-in link that reached the app did not sign in (`auth::SignInFailure`). */
+export type SignInFailureReason = "certificate" | "unreachable" | "refused" | "stale_link";
+
+/** A sign-in link reached the app but signing in did not finish. */
+export function onSignInFailed(handler: (reason: SignInFailureReason) => void): Promise<UnlistenFn> {
+  if (LOCAL_EDITION) return Promise.resolve(() => {});
+  return listenIfAvailable<{ reason: SignInFailureReason }>("auth-sign-in-failed", (event) =>
+    handler(event.payload.reason),
+  );
 }
 
 export function onRecordingStateChanged(
@@ -1905,6 +1926,14 @@ export interface ClipyTranscriptionDto {
    * Absent on the Mac and from older builds.
    */
   recommended?: ClipyRecommendationDto | null;
+  /**
+   * While the automatic choice decides (nothing chosen in "Transcribe
+   * with"): where the speech model on this computer stands. Clipy cloud
+   * transcribes until it is `ready` (downloaded, warmed up and fast enough
+   * here); `slow` keeps Clipy cloud with the model as its fallback. Absent
+   * once the user chose, and from older builds.
+   */
+  modelState?: "none" | "checking" | "ready" | "slow" | null;
 }
 
 export interface ClipyRecommendationDto {
@@ -2872,4 +2901,85 @@ export function setRecordingsLocation(path: string | null): Promise<RecordingsLo
 
 export function openRecordingsLocation(): Promise<void> {
   return invoke<void>("open_recordings_location");
+}
+
+// ── In-app tips (`src-tauri/src/tips.rs`) ────────────────────────────────
+
+/** One tip card. Keys are `TalkKey` store names ("option", "right_shift", "off"). */
+export interface TipDto {
+  seq: number;
+  id: string;
+  platform: "mac" | "windows" | "linux";
+  showKey: string;
+  dictateKey: string;
+  /** The key a talk tip names: the key of the take that raised a hands-free tip, else the show key. */
+  talkKey: string;
+  /** Whether key + Space starts hands-free for `talkKey`. */
+  spaceHandsFree: boolean;
+  index: number;
+  total: number;
+  preview: boolean;
+  /** The card's extra button: "openShortcuts", "openDictionary", "openClipboard" or "openLibrary". */
+  action: string | null;
+}
+
+export interface TipsSettingsDto {
+  enabled: boolean;
+  seen: string[];
+  all: string[];
+}
+
+export function getTip(): Promise<TipDto | null> {
+  return invoke<TipDto | null>("get_tip");
+}
+
+export function onTipShow(handler: (tip: TipDto) => void): Promise<UnlistenFn> {
+  return listenIfAvailable<TipDto>("tip-show", (event) => handler(event.payload));
+}
+
+export function dismissTip(seq: number): Promise<void> {
+  return invoke<void>("dismiss_tip", { seq });
+}
+
+export function runTipAction(seq: number): Promise<void> {
+  return invoke<void>("tip_action", { seq });
+}
+
+export function setTipHeight(seq: number, height: number): Promise<void> {
+  return invoke<void>("set_tip_height", { seq, height });
+}
+
+export function getTipsSettings(): Promise<TipsSettingsDto> {
+  return invoke<TipsSettingsDto>("get_tips_settings");
+}
+
+export function setTipsEnabled(enabled: boolean): Promise<TipsSettingsDto> {
+  return invoke<TipsSettingsDto>("set_tips_enabled", { enabled });
+}
+
+export function resetTips(): Promise<TipsSettingsDto> {
+  return invoke<TipsSettingsDto>("reset_tips");
+}
+
+export function previewTip(id: string): Promise<void> {
+  return invoke<void>("preview_tip", { id });
+}
+
+export function onTipsSettingsChanged(handler: (settings: TipsSettingsDto) => void): Promise<UnlistenFn> {
+  return listenIfAvailable<TipsSettingsDto>("tips-settings-changed", (event) => handler(event.payload));
+}
+
+// ── Start over as a new user (`src-tauri/src/fresh_reset.rs`) ─────────────
+
+export interface FreshResetInfoDto {
+  recordingsFolder: string | null;
+  blocked: boolean;
+}
+
+export function getFreshResetInfo(): Promise<FreshResetInfoDto> {
+  return invoke<FreshResetInfoDto>("get_fresh_reset_info");
+}
+
+export function resetToFreshInstall(): Promise<void> {
+  return invoke<void>("reset_to_fresh_install");
 }

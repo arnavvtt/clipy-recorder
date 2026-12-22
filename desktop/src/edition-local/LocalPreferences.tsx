@@ -55,7 +55,7 @@ interface ProviderPreset {
 const PROVIDERS: ProviderPreset[] = [
   { value: "none", label: "Rules only", key: "none", defaultModel: "", defaultUrl: "", url: false },
   { value: "openrouter", label: "OpenRouter", key: "required", defaultModel: "google/gemini-3.1-flash-lite", defaultUrl: "https://openrouter.ai/api/v1", url: false },
-  { value: "openai", label: "OpenAI", key: "required", defaultModel: "gpt-4.1-mini", defaultUrl: "https://api.openai.com/v1", url: false },
+  { value: "openai", label: "OpenAI", key: "required", defaultModel: "gpt-6-luna", defaultUrl: "https://api.openai.com/v1", url: false },
   { value: "gemini", label: "Gemini", key: "required", defaultModel: "gemini-2.5-flash", defaultUrl: "https://generativelanguage.googleapis.com/v1beta/openai", url: false },
   { value: "groq", label: "Groq", key: "required", defaultModel: "llama-3.3-70b-versatile", defaultUrl: "https://api.groq.com/openai/v1", url: false },
   { value: "ollama", label: "Ollama", key: "none", defaultModel: "", defaultUrl: "http://127.0.0.1:11434/v1", url: true },

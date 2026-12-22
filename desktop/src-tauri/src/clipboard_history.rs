@@ -1845,32 +1845,186 @@ pub(crate) async fn paste_text_reporting(
     let mut activated = false;
     if let Some(target) = target {
         if !platform::is_frontmost(target) {
-            if !platform::activate(target) {
+            if !bring_to_front(target).await {
+                tracing::info!("paste target could not be brought back to the front");
                 return report;
             }
             activated = true;
-            // Activation is asynchronous; a keystroke sent before the other
-            // app is frontmost lands nowhere.
-            for _ in 0..50 {
-                if platform::is_frontmost(target) {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            if !platform::is_frontmost(target) {
-                return report;
-            }
+        }
+        // The user may have clicked into another window of the same app
+        // while showing something; the paste goes back to the window the
+        // take started in.
+        let raised = tauri::async_runtime::spawn_blocking(move || talk_focus::restore(target))
+            .await
+            .unwrap_or(false);
+        if raised {
+            tracing::info!("paste target's window raised again for the paste");
+            activated = true;
         }
     }
     // A beat for an app that was just brought forward (or an unknown one)
     // to make its text field key again. A known target that stayed in front
     // (a dictation into the field being typed in) needs none, and every
-    // paste used to wait for it.
-    if activated || target.is_none() {
+    // paste used to wait for it. 60 ms was too short for apps brought back
+    // from behind (Electron apps, terminals): ⌘V arrived before their text
+    // view was first responder again and landed nowhere.
+    if activated {
+        tokio::time::sleep(ACTIVATION_SETTLE).await;
+    } else if target.is_none() {
         tokio::time::sleep(Duration::from_millis(60)).await;
     }
+    wait_for_modifiers_up().await;
     report.keystroke_sent = platform::post_paste();
     report
+}
+
+/// How long an app brought back to the front gets before ⌘V.
+const ACTIVATION_SETTLE: Duration = Duration::from_millis(180);
+/// How long a paste waits for Shift, Control, Option or Command to be let go.
+const MODIFIER_WAIT: Duration = Duration::from_millis(1500);
+
+/// Activates `target` and waits until it is frontmost. Falls back to
+/// Accessibility on macOS, where an app that is not itself active can have
+/// its activation request refused (macOS 14 cooperative activation).
+async fn bring_to_front(target: PasteTarget) -> bool {
+    async fn wait_front(target: PasteTarget, limit: Duration) -> bool {
+        let deadline = std::time::Instant::now() + limit;
+        loop {
+            if platform::is_frontmost(target) {
+                return true;
+            }
+            if std::time::Instant::now() >= deadline {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    if platform::activate(target) && wait_front(target, Duration::from_millis(400)).await {
+        return true;
+    }
+    let forced = tauri::async_runtime::spawn_blocking(move || talk_focus::force_front(target))
+        .await
+        .unwrap_or(false);
+    if forced {
+        tracing::info!("paste target brought to the front through Accessibility");
+    }
+    wait_front(target, Duration::from_millis(if forced { 800 } else { 400 })).await
+}
+
+/// Waits (bounded) until no modifier key is physically held, so ⌘V is not
+/// read as ⌃⌘V or ⌥⌘V while the user still holds Control to point or the
+/// talk key.
+async fn wait_for_modifiers_up() {
+    let deadline = std::time::Instant::now() + MODIFIER_WAIT;
+    let mut waited = false;
+    while talk_focus::modifiers_held() {
+        if std::time::Instant::now() >= deadline {
+            tracing::info!("pasting with a modifier key still held");
+            return;
+        }
+        waited = true;
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    if waited {
+        // The key-up has to reach the target before the synthetic ⌘V.
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+}
+
+/// Remembers the window of `target` a Talk take starts in, so its paste can
+/// go back to that window (macOS), and whether a text field had focus there
+/// (`paste_fallback::choose_target`). Runs off the caller's thread: it is AX
+/// IPC with another app.
+pub(crate) fn remember_talk_window(target: Option<PasteTarget>) {
+    talk_focus::forget();
+    // Nothing from the previous take stands in while the thread reads.
+    crate::paste_fallback::record_start_field(None);
+    if let Some(target) = target {
+        let _ = std::thread::Builder::new()
+            .name("clipy-talk-focus".into())
+            .spawn(move || {
+                talk_focus::remember(target);
+                crate::paste_fallback::record_start_field(Some(target));
+            });
+    }
+}
+
+/// Drops the remembered window once the take's paste is done.
+pub(crate) fn forget_talk_window() {
+    talk_focus::forget();
+}
+
+/// Focus helpers for the Talk paste. Only macOS has them; elsewhere they do
+/// nothing, apart from the modifier check on Windows.
+#[cfg(target_os = "macos")]
+mod talk_focus {
+    use super::PasteTarget;
+
+    extern "C" {
+        fn clipy_ax_set_frontmost(pid: std::ffi::c_int) -> std::ffi::c_int;
+        fn clipy_remember_talk_window(pid: std::ffi::c_int) -> std::ffi::c_int;
+        fn clipy_forget_talk_window();
+        fn clipy_restore_talk_window(pid: std::ffi::c_int) -> std::ffi::c_int;
+        fn clipy_paste_modifiers_held() -> std::ffi::c_int;
+    }
+
+    pub fn force_front(target: PasteTarget) -> bool {
+        let PasteTarget::Pid(pid) = target;
+        // SAFETY: only an integer crosses; the native side refuses Clipy's own pid.
+        unsafe { clipy_ax_set_frontmost(pid) != 0 }
+    }
+
+    pub fn remember(target: PasteTarget) {
+        let PasteTarget::Pid(pid) = target;
+        // SAFETY: as above. Blocking AX IPC, never on the main thread.
+        unsafe { clipy_remember_talk_window(pid) };
+    }
+
+    pub fn forget() {
+        // SAFETY: no arguments.
+        unsafe { clipy_forget_talk_window() };
+    }
+
+    pub fn restore(target: PasteTarget) -> bool {
+        let PasteTarget::Pid(pid) = target;
+        // SAFETY: as above.
+        unsafe { clipy_restore_talk_window(pid) != 0 }
+    }
+
+    pub fn modifiers_held() -> bool {
+        // SAFETY: no arguments; reads the HID modifier state.
+        unsafe { clipy_paste_modifiers_held() != 0 }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+mod talk_focus {
+    use super::PasteTarget;
+
+    pub fn force_front(_: PasteTarget) -> bool {
+        false
+    }
+    pub fn remember(_: PasteTarget) {}
+    pub fn forget() {}
+    pub fn restore(_: PasteTarget) -> bool {
+        false
+    }
+
+    #[cfg(target_os = "windows")]
+    pub fn modifiers_held() -> bool {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+        };
+        [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+            .into_iter()
+            // SAFETY: reads one key's state.
+            .any(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) } < 0)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    pub fn modifiers_held() -> bool {
+        false
+    }
 }
 
 /// Brings `target` to the front, as the picker does after a paste.

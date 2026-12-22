@@ -359,13 +359,65 @@ pub(super) fn sealed(dir: &Path) -> bool {
 /// still being written, so it cannot be exported yet. A take that stopped
 /// part way (status not final, nothing processing) can be.
 pub(super) fn still_processing<R: Runtime>(app: &AppHandle<R>, dir: &Path) -> bool {
-    let stage = read_json(&dir.join("status.json"))["stage"]
+    stage_still_processing(
+        &stage_of(dir),
+        app.state::<super::LocalState>().busy.load(Ordering::SeqCst),
+    )
+}
+
+fn stage_of(dir: &Path) -> String {
+    read_json(&dir.join("status.json"))["stage"]
         .as_str()
         .unwrap_or("")
-        .to_string();
-    stage != "ready"
-        && stage != "failed"
-        && app.state::<super::LocalState>().busy.load(Ordering::SeqCst)
+        .to_string()
+}
+
+/// Processing is running and this take has not reached a final stage.
+fn stage_still_processing(stage: &str, busy: bool) -> bool {
+    stage != "ready" && stage != "failed" && busy
+}
+
+/// What Save video… and Export as ZIP… offer to save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ExportKind {
+    Video,
+    Zip,
+}
+
+/// Why a take cannot be saved or exported yet, as the sentence the user
+/// sees, or `None` when it can. A video needs only a sealed MP4 (Stop has
+/// finished writing it); a ZIP also waits for processing, because its AREC
+/// and screenshots are still being written until then.
+pub(super) fn export_refusal(kind: ExportKind, dir: &Path, busy: bool) -> Option<String> {
+    match kind {
+        ExportKind::Video => {
+            if !dir.join("recording.mp4").is_file() {
+                return Some(format!(
+                    "This recording's video is no longer on this {}",
+                    super::DEVICE
+                ));
+            }
+            if !sealed(dir) {
+                return Some("Stop the recording first, then save the video".into());
+            }
+        }
+        ExportKind::Zip => {
+            if !dir.is_dir() {
+                return Some(format!(
+                    "That recording is no longer on this {}",
+                    super::DEVICE
+                ));
+            }
+            if !sealed(dir) || stage_still_processing(&stage_of(dir), busy) {
+                return Some("Wait for this recording to finish processing, then export it".into());
+            }
+        }
+    }
+    None
+}
+
+fn local_busy<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.state::<super::LocalState>().busy.load(Ordering::SeqCst)
 }
 
 /// Asks where to save, starting in Downloads, as a sheet on the window
@@ -420,14 +472,8 @@ pub async fn save_local_recording_video(
 ) -> Result<Option<SavedFile>, String> {
     let dir = super::directory(&app, &id).map_err(|e| e.to_string())?;
     let src = dir.join("recording.mp4");
-    if !src.is_file() {
-        return Err(format!(
-            "This recording's video is no longer on this {}",
-            super::DEVICE
-        ));
-    }
-    if !sealed(&dir) {
-        return Err("Stop the recording first, then save the video".into());
+    if let Some(reason) = export_refusal(ExportKind::Video, &dir, local_busy(&app)) {
+        return Err(reason);
     }
     let stem = export::file_stem(&name, "Clipy recording");
     tauri::async_runtime::spawn_blocking(move || -> Result<Option<SavedFile>> {
@@ -461,14 +507,8 @@ pub async fn export_local_recording_zip(
     name: String,
 ) -> Result<Option<SavedFile>, String> {
     let dir = super::directory(&app, &id).map_err(|e| e.to_string())?;
-    if !dir.is_dir() {
-        return Err(format!(
-            "That recording is no longer on this {}",
-            super::DEVICE
-        ));
-    }
-    if !sealed(&dir) || still_processing(&app, &dir) {
-        return Err("Wait for this recording to finish processing, then export it".into());
+    if let Some(reason) = export_refusal(ExportKind::Zip, &dir, local_busy(&app)) {
+        return Err(reason);
     }
     let stem = export::file_stem(&name, "Clipy recording");
     tauri::async_runtime::spawn_blocking(move || -> Result<Option<SavedFile>> {
@@ -495,6 +535,66 @@ pub async fn export_local_recording_zip(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    fn take(stage: Option<&str>, sealed: bool) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("recording.mp4"), b"video").unwrap();
+        if sealed {
+            std::fs::write(dir.path().join("capture.json"), b"{}").unwrap();
+        }
+        if let Some(stage) = stage {
+            std::fs::write(
+                dir.path().join("status.json"),
+                json!({ "stage": stage }).to_string(),
+            )
+            .unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn a_take_still_recording_cannot_be_saved_or_exported() {
+        let dir = take(Some("recording"), false);
+        let video = export_refusal(ExportKind::Video, dir.path(), true).unwrap();
+        assert!(video.starts_with("Stop the recording first"), "{video}");
+        let zip = export_refusal(ExportKind::Zip, dir.path(), true).unwrap();
+        assert!(zip.starts_with("Wait for this recording"), "{zip}");
+    }
+
+    #[test]
+    fn a_sealed_take_saves_its_video_while_the_zip_waits_for_processing() {
+        let dir = take(Some("transcribing"), true);
+        assert_eq!(export_refusal(ExportKind::Video, dir.path(), true), None);
+        assert!(export_refusal(ExportKind::Zip, dir.path(), true).is_some());
+    }
+
+    #[test]
+    fn a_ready_or_failed_take_exports_both_ways() {
+        for stage in ["ready", "failed"] {
+            let dir = take(Some(stage), true);
+            assert_eq!(export_refusal(ExportKind::Video, dir.path(), true), None);
+            assert_eq!(export_refusal(ExportKind::Zip, dir.path(), true), None);
+        }
+    }
+
+    #[test]
+    fn a_take_that_stopped_part_way_exports_once_nothing_is_processing() {
+        // Status never reached a final stage, but no job is running for it.
+        let dir = take(Some("selecting"), true);
+        assert_eq!(export_refusal(ExportKind::Zip, dir.path(), false), None);
+        assert!(export_refusal(ExportKind::Zip, dir.path(), true).is_some());
+    }
+
+    #[test]
+    fn a_take_whose_files_are_gone_is_refused() {
+        let dir = take(Some("ready"), true);
+        std::fs::remove_file(dir.path().join("recording.mp4")).unwrap();
+        let video = export_refusal(ExportKind::Video, dir.path(), false).unwrap();
+        assert!(video.contains("no longer on this"), "{video}");
+        let gone = dir.path().join("missing");
+        let zip = export_refusal(ExportKind::Zip, &gone, false).unwrap();
+        assert!(zip.contains("no longer on this"), "{zip}");
+    }
 
     #[test]
     fn a_take_is_sealed_only_once_stop_wrote_its_checkpoint() {

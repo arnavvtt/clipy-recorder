@@ -247,6 +247,7 @@ async fn run(
 
     // A second install (or one by another part of the app) is fine.
     let _ = rustls::crypto::ring::default_provider().install_default();
+    let connector = platform_tls().context("streaming TLS")?;
     let url = server_listen_url(&grant).unwrap_or_else(|| listen_url(model, &choice.fallback, &words));
     let mut request = url
         .into_client_request()
@@ -256,10 +257,13 @@ async fn run(
         HeaderValue::from_str(&format!("bearer, {token}")).context("streaming token header")?,
     );
     let open_started = Instant::now();
-    let (socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, tokio_tungstenite::connect_async(request))
-        .await
-        .map_err(|_| anyhow!("streaming connection timed out"))?
-        .context("streaming connection")?;
+    let (socket, _) = tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector)),
+    )
+    .await
+    .map_err(|_| anyhow!("streaming connection timed out"))?
+    .context("streaming connection")?;
     usage.open_ms.store(open_started.elapsed().as_millis() as u64, Ordering::Relaxed);
     let (mut write, mut read) = socket.split();
 
@@ -369,6 +373,23 @@ fn client_name() -> &'static str {
     } else {
         "linux"
     }
+}
+
+/// TLS for the streaming socket, checked by the operating system like every
+/// other request the app makes (reqwest 0.13), so a root a company installs
+/// to inspect HTTPS is trusted here too. tungstenite's own `rustls` setup
+/// would trust only the roots built into the app.
+fn platform_tls() -> Result<tokio_tungstenite::Connector> {
+    let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
+        .map_err(|e| anyhow!("certificate verifier: {e}"))?;
+    let config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .map_err(|e| anyhow!("TLS versions: {e}"))?
+        .dangerous()
+        .with_custom_certificate_verifier(std::sync::Arc::new(verifier))
+        .with_no_client_auth();
+    Ok(tokio_tungstenite::Connector::Rustls(std::sync::Arc::new(config)))
 }
 
 /// The token request: the languages and mode from Dictation language
