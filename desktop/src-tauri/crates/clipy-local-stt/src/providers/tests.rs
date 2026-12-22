@@ -1165,7 +1165,9 @@ fn clipy_posts_wav_with_the_clipy_token_and_reads_the_deepgram_answer() {
     let r = &server.requests()[0];
     // Clipy chooses the model, so none is sent.
     assert!(
-        r.url.starts_with("/api/stt/v1/listen?smart_format=true&punctuate=true&utterances=true&language=multi"),
+        r.url.starts_with(
+            "/api/stt/v1/listen?smart_format=true&punctuate=true&utterances=true&language=multi"
+        ),
         "{}",
         r.url
     );

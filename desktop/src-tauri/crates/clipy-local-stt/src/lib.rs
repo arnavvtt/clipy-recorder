@@ -54,8 +54,8 @@ pub use local::{
     LOCAL_ENGINE_AVAILABLE, WHISPER_ENGINE_AVAILABLE,
 };
 pub use models::{
-    default_model_dir, download_model, model_status, remove_model, set_download_mirrors, LocalModelId,
-    ModelStatus,
+    default_model_dir, download_model, model_status, remove_model, set_download_mirrors,
+    LocalModelId, ModelStatus,
 };
 pub use providers::{transcribe_with_provider, transcribe_with_provider_retrying, ProviderConfig};
 pub use speakers::{diarize, download_voices, remove_voices, voices_status, Turn};
