@@ -191,6 +191,27 @@
       "meetingProcessing": "As notas da reunião ainda estão sendo escritas. Tente de novo quando estiverem prontas.",
       "modelDownload": "Um modelo de transcrição ainda está sendo baixado. Tente de novo quando terminar.",
       "noneStaged": "Ainda não há nenhuma atualização pronta para instalar."
+    },
+    "freshReset": {
+      "busy": {
+        "recording": "Há uma gravação em andamento. Pare-a antes de começar do zero.",
+        "upload": "Um envio ainda está terminando. Tente de novo em instantes.",
+        "talkTake": "Uma captura do Talk está em andamento. Termine-a antes de começar do zero.",
+        "processing": "O Clipy ainda está processando uma gravação. Tente de novo em instantes.",
+        "modelDownload": "Um modelo de fala está sendo baixado. Espere terminar ou cancele o download primeiro."
+      },
+      "failed": "O Clipy não conseguiu redefinir tudo ({parts}). Tente de novo.",
+      "parts": {
+        "signOut": "saída da conta",
+        "clipboardHistory": "histórico da área de transferência",
+        "dictationHistory": "histórico de ditados",
+        "tips": "dicas",
+        "savedFiles": "arquivos salvos",
+        "settings": "configurações"
+      }
+    },
+    "tips": {
+      "previewDuringRecording": "Termine a gravação primeiro."
     }
   },
   "app": {

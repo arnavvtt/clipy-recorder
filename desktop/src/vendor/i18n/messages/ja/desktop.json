@@ -191,6 +191,27 @@
       "meetingProcessing": "ミーティングノートを作成しています。準備ができたらもう一度お試しください。",
       "modelDownload": "文字起こしモデルをダウンロードしています。完了したらもう一度お試しください。",
       "noneStaged": "インストールできるアップデートはまだありません。"
+    },
+    "freshReset": {
+      "busy": {
+        "recording": "録画中です。最初からやり直す前に録画を停止してください。",
+        "upload": "アップロードの完了を待っています。少ししてからもう一度お試しください。",
+        "talkTake": "Talk を実行中です。最初からやり直す前に終了してください。",
+        "processing": "Clipy が録画を処理しています。少ししてからもう一度お試しください。",
+        "modelDownload": "音声認識モデルをダウンロードしています。完了を待つか、先にキャンセルしてください。"
+      },
+      "failed": "Clipy は一部をリセットできませんでした（{parts}）。もう一度お試しください。",
+      "parts": {
+        "signOut": "サインアウト",
+        "clipboardHistory": "クリップボード履歴",
+        "dictationHistory": "音声入力の履歴",
+        "tips": "ヒント",
+        "savedFiles": "保存済みファイル",
+        "settings": "設定"
+      }
+    },
+    "tips": {
+      "previewDuringRecording": "先に録画を終えてください。"
     }
   },
   "app": {
