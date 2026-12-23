@@ -1,0 +1,247 @@
+//! Commands that need no model: "scroll down", "next tab", "press enter",
+//! "open Notes", "again". A phrase matches whole or not at all, and what
+//! comes out passes the same safety gate as everything else.
+//!
+//! The phrases are derived from Freefall (MIT, Copyright (c) 2026 Freefall
+//! contributors), <https://github.com/walidboulanouar/freefall> at commit
+//! c7435af74fcb071677eed4f248e99be0df3bfd54, `src/freefall/instant.py`. See
+//! NOTICE.
+
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
+
+use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
+
+use crate::command::Command;
+use crate::parse::parse_keys;
+
+/// One wheel step.
+pub(crate) const NOTCH: i32 = 120;
+/// "again" repeats something this recent.
+const REPEAT_FOR: Duration = Duration::from_secs(15);
+const MAX_APP_NAME: usize = 60;
+
+static LAST: Mutex<Option<(Vec<Command>, Instant)>> = Mutex::new(None);
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a valid pattern")
+}
+
+static POLITE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:hey|ok|okay)\s+)?(?:clipy\s*,?\s+)?(?:please\s+|can you\s+|could you\s+|now\s+)*")
+});
+static SCROLL: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"^(?:scroll|page|go)(?: (?:the )?page)? (up|down|left|right)(?: (a bit|a little|a lot|more|a page|one page|\d{1,2}(?: times)?))?$",
+    )
+});
+static EDGE: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(?:scroll|go) (?:all the way )?to the (top|bottom)(?: of the page)?$"));
+static PRESS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:press|hit)(?: the)? (.+?)(?: key)?$"));
+static OPEN: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^(?:open|launch|start)(?: up)?(?: the)? (.+?)(?: app)?$"));
+/// Words that make "open ..." a task, not an app's name.
+static TASKY: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)\b(?:and|then|in|on|from|with|to|for|my|a|an|new|file|folder|link|page|tab|window|menu|message|email|latest|last|first|next|this|that|it|settings)\b",
+    )
+});
+
+/// The commands `task` asks for when it is simple enough to need no model.
+/// None: ask the planner. They pass the same safety gate as anything else.
+pub fn instant(task: &str) -> Option<Vec<Command>> {
+    let normal: String = task.nfkc().collect();
+    let text = normal.trim().trim_end_matches(['.', '!', '?', ',']).trim();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = text.to_lowercase();
+    // The cut is the same length in both only while lowering keeps lengths.
+    let skip = POLITE.find(&lower).map_or(0, |m| m.end());
+    let low = lower[skip..].trim_end_matches(" please").trim();
+    let said = text.get(skip..).unwrap_or(low);
+    let said = if said.to_lowercase().ends_with(" please") {
+        said.get(..said.len() - " please".len()).unwrap_or(said)
+    } else {
+        said
+    };
+
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if matches!(
+        low,
+        "again"
+            | "do it again"
+            | "do that again"
+            | "once more"
+            | "one more time"
+            | "repeat that"
+            | "more"
+    ) {
+        let (commands, at) = last.as_mut()?;
+        if at.elapsed() > REPEAT_FOR {
+            return None;
+        }
+        *at = Instant::now();
+        return Some(commands.clone());
+    }
+    let commands = match_phrase(low, said)?;
+    // Repeating an "open" makes no sense, and a repeated key press is asked
+    // for by name.
+    *last = matches!(
+        commands.as_slice(),
+        [Command::Scroll { .. }] | [Command::Key { .. }]
+    )
+    .then(|| (commands.clone(), Instant::now()));
+    Some(commands)
+}
+
+fn match_phrase(low: &str, said: &str) -> Option<Vec<Command>> {
+    let mac = cfg!(target_os = "macos");
+    let main = if mac { "cmd" } else { "ctrl" };
+    let key = |keys: &str| parse_keys(keys).map(|keys| vec![Command::Key { keys }]);
+    let with_main = |rest: &str| key(&format!("{main}+{rest}"));
+
+    if let Some(found) = SCROLL.captures(low) {
+        let amount = found.get(2).map_or("", |m| m.as_str());
+        let notches = match amount {
+            "" | "more" => 5,
+            "a bit" | "a little" => 1,
+            "a lot" => 12,
+            "a page" | "one page" => {
+                return key(if &found[1] == "up" {
+                    "pageup"
+                } else {
+                    "pagedown"
+                })
+            }
+            n => {
+                5 * n
+                    .trim_end_matches(" times")
+                    .parse::<i32>()
+                    .ok()?
+                    .clamp(1, 6)
+            }
+        };
+        let by = notches * NOTCH;
+        let (dx, dy) = match &found[1] {
+            "up" => (0, -by),
+            "down" => (0, by),
+            "left" => (-by, 0),
+            _ => (by, 0),
+        };
+        return Some(vec![Command::Scroll { at: None, dx, dy }]);
+    }
+    if let Some(found) = EDGE.captures(low) {
+        return match (&found[1], mac) {
+            ("top", true) => key("cmd+up"),
+            ("top", false) => key("ctrl+home"),
+            (_, true) => key("cmd+down"),
+            _ => key("ctrl+end"),
+        };
+    }
+    match low {
+        "scroll" => return match_phrase("scroll down", said),
+        "next tab" | "switch tab" => return key("ctrl+tab"),
+        "previous tab" | "last tab" => return key("ctrl+shift+tab"),
+        "new tab" | "open a new tab" => return with_main("t"),
+        "undo" | "undo that" => return with_main("z"),
+        "redo" | "redo that" => return key(if mac { "shift+cmd+z" } else { "ctrl+y" }),
+        "copy" | "copy that" => return with_main("c"),
+        "select all" => return with_main("a"),
+        "save" | "save it" | "save this" => return with_main("s"),
+        "zoom in" => return with_main("+"),
+        "zoom out" => return with_main("-"),
+        _ => {}
+    }
+    if let Some(found) = PRESS.captures(low) {
+        let chord = found[1]
+            .replace(" plus ", "+")
+            .replace(" and ", "+")
+            .replace(" + ", "+");
+        let chord = match chord.as_str() {
+            "up arrow" => "up",
+            "down arrow" => "down",
+            "left arrow" => "left",
+            "right arrow" => "right",
+            "page up" => "pageup",
+            "page down" => "pagedown",
+            chord => chord,
+        };
+        // "press save" is a button, and finding a button takes a look.
+        return if chord.contains(' ') {
+            None
+        } else {
+            key(chord)
+        };
+    }
+    let app = OPEN.captures(said)?.get(1)?.as_str().trim();
+    let plain = app.chars().count() <= MAX_APP_NAME
+        && app.split(' ').count() <= 4
+        && !app.contains(['/', '\\', '"', ':', '$', ';', '|', '&'])
+        && !TASKY.is_match(app);
+    plain.then(|| {
+        vec![Command::Open {
+            what: app.to_string(),
+        }]
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn lines(task: &str) -> Option<Vec<String>> {
+        instant(task).map(|c| c.iter().map(|c| c.to_string()).collect())
+    }
+
+    #[test]
+    fn simple_things_need_no_model() {
+        let main = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        for (task, line) in [
+            ("Next tab.", "key ctrl+tab".to_string()),
+            ("press Enter", "key enter".into()),
+            ("please hit the escape key", "key escape".into()),
+            ("press ctrl plus s", "key ctrl+s".into()),
+            ("Press page down!", "key pagedown".into()),
+            ("undo", format!("key {main}+z")),
+            ("Open Calculator", "open \"Calculator\"".into()),
+            (
+                "Hey Clipy, launch the Text Editor app",
+                "open \"Text Editor\"".into(),
+            ),
+            ("open Safari please", "open \"Safari\"".into()),
+        ] {
+            assert_eq!(lines(task), Some(vec![line]), "{task}");
+        }
+        assert_eq!(
+            instant("scroll down a bit"),
+            Some(vec![Command::Scroll {
+                at: None,
+                dx: 0,
+                dy: NOTCH
+            }])
+        );
+    }
+
+    #[test]
+    fn a_task_goes_to_the_planner() {
+        for task in [
+            "",
+            "open the latest message from Anna",
+            "open Notes and write a list",
+            "press save",
+            "press the blue button",
+            "scroll down until you find the invoice",
+            "open rm -rf /; ls",
+            "open https://example.com",
+            "send it",
+            "delete everything",
+            "İopen Notes and",
+        ] {
+            assert_eq!(instant(task), None, "{task}");
+        }
+    }
+}

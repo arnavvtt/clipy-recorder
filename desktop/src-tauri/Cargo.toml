@@ -28,6 +28,9 @@ local = [
     "dep:clipy-local-moments",
     "dep:clipy-local-edition",
 ]
+# Do's windows on a computer with no driver and no model: a made-up run, for
+# UI work and tests. Never in a release build.
+act-fake = ["clipy-local-act/fake"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -110,6 +113,9 @@ clipy-local-edition = { path = "crates/clipy-local-edition", optional = true }
 # call detector. Pure Rust, no network (the notes request goes through
 # clipy-local-moments' client).
 clipy-local-meetings = { path = "crates/clipy-local-meetings" }
+# Do: carries out a spoken or typed task in the user's apps, or shows where to
+# click (`act.rs`), with the user's own model.
+clipy-local-act = { path = "crates/clipy-local-act" }
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 # Only the native audio capture backends open cpal streams. Linux uses its

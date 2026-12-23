@@ -123,7 +123,7 @@ function transcriptionLabel(option: TranscriptionOption, t: DesktopT): string {
   return t("local.preferences.transcription.withKey", { provider: option.provider });
 }
 
-const FIELD =
+export const FIELD =
   "w-full rounded-xl bg-row px-3 py-2 text-[14px] text-ink-text placeholder:text-ink-muted";
 const SMALL_BUTTON =
   "rounded-lg bg-row px-2.5 py-1 text-[12px] font-medium text-ink-text hover:bg-row-hover disabled:opacity-50";
@@ -238,7 +238,7 @@ function SaveRow({ section, message, saving, dirty = true, onSave, t }: {
   );
 }
 
-function ModelProviderSection({
+export function ModelProviderSection({
   settings,
   onSaved,
   t,

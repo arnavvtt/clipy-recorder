@@ -1866,6 +1866,36 @@ pub(crate) fn frontmost_target() -> Option<PasteTarget> {
     platform::current_target()
 }
 
+/// The process and window `target` stands for, as the system names them. On
+/// macOS only the app is known.
+pub(crate) fn target_ids(target: PasteTarget) -> Option<(i64, Option<u64>)> {
+    #[cfg(target_os = "macos")]
+    {
+        let PasteTarget::Pid(pid) = target;
+        Some((i64::from(pid), None))
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+        let PasteTarget::Hwnd(raw) = target;
+        let mut pid = 0u32;
+        // SAFETY: a stale handle reads as pid 0.
+        unsafe { GetWindowThreadProcessId(HWND(raw as *mut _), Some(&mut pid)) };
+        (pid != 0).then_some((i64::from(pid), Some(raw as u64)))
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let PasteTarget::Window(window) = target;
+        crate::linux_x11::window_pid(window).map(|pid| (i64::from(pid), Some(u64::from(window))))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        let _ = target;
+        None
+    }
+}
+
 /// What `paste_text_reporting` managed to do.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct PasteReport {

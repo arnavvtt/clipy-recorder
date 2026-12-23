@@ -31,11 +31,11 @@ const ROWS: RecorderShortcutAction[] = [
 const NAMED_TALK_KEYS = ["option", "right_option", "control", "right_control", "fn", "right_shift"] as const;
 type NamedTalkKey = (typeof NAMED_TALK_KEYS)[number];
 /** The keys Windows names in words (`talk.keysWindows`); the Mac uses symbols. */
-const WINDOWS_TALK_KEYS = ["control", "right_control", "right_shift"] as const;
-type WindowsTalkKey = (typeof WINDOWS_TALK_KEYS)[number];
+export const WINDOWS_TALK_KEYS = ["control", "right_control", "right_shift"] as const;
+export type WindowsTalkKey = (typeof WINDOWS_TALK_KEYS)[number];
 
 /** Keycaps for a talk key: one key, held or pressed twice. Names from `talk.keys`. */
-function talkKeycaps(key: TalkKey, name: (key: NamedTalkKey) => string): string[] {
+export function talkKeycaps(key: TalkKey, name: (key: NamedTalkKey) => string): string[] {
   if (key === "off") return [];
   return [(NAMED_TALK_KEYS as readonly string[]).includes(key) ? name(key as NamedTalkKey) : key.toUpperCase()];
 }
@@ -86,9 +86,14 @@ export function ShortcutsEditor({
   const fields = useRef<Partial<Record<RecorderShortcutAction | "stop" | TalkKind, HTMLButtonElement | null>>>({});
   const [rows, setRows] = useState<RecorderShortcutDto[]>([]);
   const [listening, setListening] = useState<RecorderShortcutAction | "stop" | TalkKind | null>(null);
-  const listeningTalk = listening === "show" || listening === "dictate";
+  const listeningTalk = listening === "show" || listening === "dictate" || listening === "do";
   const [talk, setTalk] = useState<TalkSettingsDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const errorLine = useRef<HTMLParagraphElement>(null);
+  // The line is below a list that is longer than the window.
+  useEffect(() => {
+    if (error) errorLine.current?.scrollIntoView?.({ block: "nearest" });
+  }, [error]);
   const [busy, setBusy] = useState(false);
 
   // Drops a slower response once a newer read has started, so a focus
@@ -166,7 +171,9 @@ export function ShortcutsEditor({
     async (kind: TalkKind) => {
       setError(null);
       try {
-        await setTalkSettings(kind === "show" ? { key: "off" } : { dictateKey: "off" });
+        await setTalkSettings(
+          kind === "show" ? { key: "off" } : kind === "dictate" ? { dictateKey: "off" } : { doKey: "off" },
+        );
       } catch (err) {
         setError(String(err));
       } finally {
@@ -228,7 +235,8 @@ export function ShortcutsEditor({
   );
 
   useEffect(() => {
-    if (!listening || listening === "show" || listening === "dictate" || busy) return;
+    if (!listening || listeningTalk || busy) return;
+    const target = listening as RecorderShortcutAction | "stop";
     const onKey = (e: KeyboardEvent) => {
       const action = shortcutCaptureAction(e, { canClear: listening !== "stop" });
       // Composing text never cancels or clears the capture; the IME keeps the key.
@@ -240,12 +248,12 @@ export function ShortcutsEditor({
       e.preventDefault();
       e.stopPropagation();
       if (action.kind === "cancel") setListening(null);
-      else if (action.kind === "clear") void commit(listening, "");
-      else if (action.kind === "set") void commit(listening, action.hotkey);
+      else if (action.kind === "clear") void commit(target, "");
+      else if (action.kind === "set") void commit(target, action.hotkey);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [listening, busy, commit]);
+  }, [listening, listeningTalk, busy, commit]);
 
   const keyField = ({
     target,
@@ -349,9 +357,15 @@ export function ShortcutsEditor({
         {field("stop", t("stopName"), stopHotkey)}
       </Row>
       {talk?.supported &&
-        (talk.showSupported ? (["show", "dictate"] as const) : (["dictate"] as const)).map((kind) => {
-          const key = kind === "show" ? talk.key : talk.dictateKey;
-          const name = kind === "show" ? t("talk.label") : t("talk.dictateLabel");
+        ([
+          ...(talk.showSupported ? (["show"] as const) : []),
+          "dictate" as const,
+          // Only once Do is turned on in Settings, Do.
+          ...(talk.doOn ? (["do"] as const) : []),
+        ]).map((kind) => {
+          const key = { show: talk.key, dictate: talk.dictateKey, do: talk.doKey }[kind];
+          const name = { show: t("talk.label"), dictate: t("talk.dictateLabel"), do: t("talk.doLabel") }[kind];
+          const hint = { show: t("talk.hint"), dictate: t("talk.dictateHint"), do: t("talk.doHint") }[kind];
           const caps = talkKeycaps(key, (k) =>
             // Linux offers Windows' keys (Ctrl, Right Ctrl, Right Shift, F-keys).
             talk.platform !== "mac" && (WINDOWS_TALK_KEYS as readonly string[]).includes(k)
@@ -359,7 +373,7 @@ export function ShortcutsEditor({
               : t(`talk.keys.${k}`),
           );
           return (
-            <Row key={kind} id={`${id}-${kind}`} label={name} hint={kind === "show" ? t("talk.hint") : t("talk.dictateHint")}>
+            <Row key={kind} id={`${id}-${kind}`} label={name} hint={hint}>
               {keyField({
                 target: kind,
                 caps,
@@ -384,11 +398,11 @@ export function ShortcutsEditor({
       {/* Only when they apply: macOS's own use of Fn, and its dictation
           shortcut on a double Control press. */}
       {talk?.supported &&
-        [talk.key, talk.dictateKey].includes("fn") &&
+        [talk.key, talk.dictateKey, talk.doKey].includes("fn") &&
         talk.fnUsage !== "nothing" && (
           <p className="px-5 pb-2 text-[12px] leading-snug text-flash-600">{tTalk("fnClash")}</p>
         )}
-      {talk?.supported && talk.platform === "mac" && [talk.key, talk.dictateKey].includes("control") && (
+      {talk?.supported && talk.platform === "mac" && [talk.key, talk.dictateKey, talk.doKey].includes("control") && (
         <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{tTalk("controlHint")}</p>
       )}
       {talk?.supported && talk.pauseMediaSupported && (
@@ -444,7 +458,7 @@ export function ShortcutsEditor({
           </Row>
         );
       })}
-      {error && <p role="alert" className="px-5 pb-2 text-[12px] text-flash-600">{error}</p>}
+      {error && <p ref={errorLine} role="alert" className="px-5 pb-2 text-[12px] text-flash-600">{error}</p>}
     </div>
   );
 }

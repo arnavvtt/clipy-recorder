@@ -38,6 +38,10 @@ import CursorTarget from "./routes/CursorTarget";
 import CursorTrail from "./routes/CursorTrail";
 import DictationPill from "./routes/DictationPill";
 import DebugOverlay from "./routes/DebugOverlay";
+import ActCompanion from "./routes/ActCompanion";
+import ActMarks from "./routes/ActMarks";
+import ActCard from "./routes/ActCard";
+import ActBox from "./routes/ActBox";
 import { LOCAL_EDITION } from "./lib/edition";
 import {
   cachedDesktopConfig,
@@ -161,6 +165,7 @@ function AppRoutes() {
     hash === "#cursor-trail" ||
     hash === "#dictation-pill" ||
     hash === "#debug-overlay" ||
+    hash.startsWith("#act-") ||
     hash === "#onboarding" ||
     hash.startsWith("#whats-new") ||
     hash.startsWith("#settings") ||
@@ -266,6 +271,10 @@ function AppRoutes() {
   if (hash === "#cursor-trail") return <CursorTrail />;
   if (hash === "#dictation-pill") return <DictationPill />;
   if (hash === "#debug-overlay") return <DebugOverlay />;
+  if (hash === "#act-companion") return <ActCompanion />;
+  if (hash === "#act-marks") return <ActMarks />;
+  if (hash === "#act-card") return <ActCard />;
+  if (hash === "#act-box") return <ActBox />;
   if (hash === "#onboarding") return <Onboarding />;
   if (hash.startsWith("#whats-new")) return <WhatsNew />;
   if (hash.startsWith("#settings")) return <SettingsWindow />;

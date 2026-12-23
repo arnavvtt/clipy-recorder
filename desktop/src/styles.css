@@ -847,6 +847,241 @@ body,
   color: #ff6b4d;
 }
 
+/* Do and Guide (act.rs): the companion, the card, the typed box and the
+   marks over the screen. Dark on every desktop, like the dictation pill, so
+   they read the same over any app. Transparent windows: no outer shadow and
+   no backdrop-filter. */
+.act-panel {
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(14, 17, 26, 0.96);
+  color: #fff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+
+.act-companion {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  height: 60px;
+  padding: 0 14px 0 18px;
+  animation: dictation-pill-in 160ms ease-out both;
+}
+
+.act-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 9999px;
+  background: #ff4d29;
+  transition: transform 80ms linear;
+}
+
+.act-companion[data-phase="hearing"] .act-dot,
+.act-companion[data-phase="thinking"] .act-dot,
+.act-companion[data-phase="working"] .act-dot {
+  animation: dictation-pill-dot 1.2s ease-in-out infinite;
+}
+
+.act-companion[data-phase="done"] .act-dot {
+  background: #34c77b;
+}
+
+.act-companion[data-phase="paused"] .act-dot,
+.act-companion[data-phase="stopped"] .act-dot,
+.act-companion[data-phase="failed"] .act-dot {
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.act-key-hint {
+  flex: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  padding: 4px 8px;
+  font-size: 11px;
+  line-height: 15px;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+.act-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow: hidden;
+  padding: 14px 16px;
+}
+
+/* What is about to happen: quoted from the screen, so set apart. */
+.act-what {
+  max-height: 84px;
+  overflow: auto;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  padding: 8px 10px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
+
+.act-summary {
+  max-height: 120px;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 18px;
+  color: rgba(255, 255, 255, 0.85);
+  overflow-wrap: anywhere;
+}
+
+.act-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 150px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 17px;
+}
+
+.act-steps > li {
+  display: flex;
+  gap: 10px;
+}
+
+.act-button {
+  flex: none;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.14);
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  color: #fff;
+}
+
+.act-button:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.act-button[data-strong] {
+  background: #d93a18;
+}
+
+.act-button[data-strong]:hover {
+  background: #c23212;
+}
+
+.act-button:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+
+.act-button:disabled {
+  opacity: 0.6;
+}
+
+.act-countdown {
+  position: absolute;
+  inset: auto 0 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.act-countdown > span {
+  display: block;
+  height: 100%;
+  background: #ff4d29;
+  transform-origin: left;
+  transition: transform 250ms linear;
+}
+
+.act-input {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 28px;
+  color: #fff;
+  outline: none;
+}
+
+.act-input::placeholder {
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* Every mark has a light edge as well, so it shows on any colour. */
+.act-target,
+.act-box,
+.act-ring,
+.act-line {
+  fill: none;
+  stroke: #ff4d29;
+  stroke-width: 3;
+  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+}
+
+.act-target {
+  fill: rgba(255, 77, 41, 0.08);
+  stroke-dasharray: 7 5;
+}
+
+.act-box {
+  fill: rgba(255, 77, 41, 0.1);
+}
+
+.act-line {
+  stroke-width: 4;
+  stroke-linecap: round;
+}
+
+.act-core {
+  fill: #ff4d29;
+}
+
+.act-ping {
+  fill: rgba(255, 77, 41, 0.2);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: act-ping 1.6s ease-out infinite;
+}
+
+.act-label {
+  position: absolute;
+  max-width: 260px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(14, 17, 26, 0.96);
+  padding: 6px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 17px;
+  color: #fff;
+  overflow-wrap: anywhere;
+}
+
+@keyframes act-ping {
+  from {
+    opacity: 1;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .act-companion,
+  .act-dot,
+  .act-ping,
+  .act-companion .act-dot {
+    animation: none !important;
+  }
+}
+
 /* Dictation pill (Dictate key): a dark capsule in the countdown's colours
    with Clipy orange bars. Like the countdown it sits in a small transparent
    window, so no outer shadow and no backdrop-filter (both paint a dark

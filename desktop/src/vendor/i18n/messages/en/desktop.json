@@ -28,7 +28,8 @@
       "localProcessing": "Processing…",
       "localReady": "Ready",
       "signedInAs": "Signed in as {email}",
-      "signOut": "Sign Out"
+      "signOut": "Sign Out",
+      "doTask": "Do a Task (Beta)…"
     },
     "appMenu": {
       "checkForUpdates": "Check for Updates…",
@@ -87,7 +88,16 @@
       "clipboardClosedWhileRecording": "Clipboard history stays closed while you record, so what you copied stays out of the recording.",
       "dictateNeedsModelLinux": "Dictate turns your words into text on this computer. Download a transcription model in Clipy Settings, Transcription, then hold the key again.",
       "updateReady": "Clipy {version} is downloaded. It installs when you quit Clipy, or choose Restart to finish update in the Clipy menu.",
-      "updateReadyRestart": "Clipy {version} is downloaded. To install it, choose Restart to finish update in the Clipy menu."
+      "updateReadyRestart": "Clipy {version} is downloaded. To install it, choose Restart to finish update in the Clipy menu.",
+      "doDone": "Your task is done. See what Clipy did in the card on your screen.",
+      "doQuestion": "Clipy has a question about your task. It is in the card on your screen.",
+      "doNotFinished": "Your task is not finished. The card on your screen says why.",
+      "doStartFailed": "Clipy could not listen for your task: {reason}",
+      "doEndingSoon": "Still listening. Your task starts by itself in 30 seconds. Tap your Do key to start it now.",
+      "doNoWords": "No speech was heard, so nothing was done.",
+      "doFailed": "Clipy could not turn your words into text, so nothing was done.",
+      "doInterrupted": "Clipy stopped listening because a recording started. Nothing was done.",
+      "doNeedsModel": "Do turns your words into text on this computer. Download a transcription model in Clipy Settings, Transcription, then hold the key again. You can also type a task from the Clipy menu."
     },
     "windowTitles": {
       "dictation": "Clipy dictation",
@@ -99,7 +109,8 @@
       "welcome": "Welcome to Clipy",
       "notes": "Notes",
       "localRecording": "Clipy recording",
-      "localLibrary": "Clipy Local library"
+      "localLibrary": "Clipy Local library",
+      "do": "Clipy Do"
     },
     "localExport": {
       "saveVideoTitle": "Save video",
@@ -179,7 +190,23 @@
       "localUploadSignIn": "Sign in to Clipy to upload this recording.",
       "localUploadCancelled": "Upload cancelled.",
       "localUploadFailed": "The upload did not finish. Check your connection and try again.",
-      "advancedDuringRecording": "Finish or cancel the recording first. Advanced settings apply from your next recording."
+      "advancedDuringRecording": "Finish or cancel the recording first. Advanced settings apply from your next recording.",
+      "doKeyInUse": "Show, Dictate or Do already uses that key. Pick another key, or clear it there first.",
+      "doUnsupported": "Do needs an X11 session on Linux. On Wayland, apps cannot see Esc outside their own window, so nothing could stop a task.",
+      "doOff": "Do is off. Turn it on in Clipy Settings, Do.",
+      "doRunning": "Clipy is already doing a task. Press Esc twice to stop it first.",
+      "doRecording": "Clipy is recording. Finish the recording first, then ask again.",
+      "doNeedsAccessibility": "Do needs Accessibility access. Turn on Clipy in System Settings, Privacy & Security, Accessibility.",
+      "doNoDriver": "Do needs its helper app. Install it in Clipy Settings, Do.",
+      "doNoProvider": "Choose a model provider in Clipy Settings, Do.",
+      "doNoLocalModel": "Type the name of a model on this computer in Clipy Settings, Do.",
+      "doCloudModel": "That is a cloud model: it does not run on this computer. Choose a model you downloaded.",
+      "doNotAgreed": "Clipy asks before a task sends anything to a model. Read and agree in Clipy Settings, Do.",
+      "doNoStopKey": "Clipy could not watch for Esc, so the task was not started. Close other apps that take over the keyboard and try again.",
+      "doInstalling": "The helper app is already being installed.",
+      "doInstallFailed": "The helper app was not installed: {reason}",
+      "doNotYourClick": "Click Allow with your own mouse. Clicks sent by other apps do not count.",
+      "doNoRecording": "This task has no recording in your library."
     },
     "sources": {
       "chooseInSystemDialogLinux": "Choose in the system dialog"
@@ -404,7 +431,8 @@
       "transcription": "Transcription",
       "preferences": "Preferences",
       "shortcuts": "Shortcuts",
-      "advanced": "Advanced"
+      "advanced": "Advanced",
+      "do": "Do"
     },
     "transcriptionTab": {
       "modelTitle": "Models on this {device}",
@@ -816,6 +844,107 @@
         },
         "blocked": "Finish the recording, upload or processing first, then try again."
       }
+    },
+    "do": {
+      "beta": "Beta",
+      "intro": "Say or type a task and Clipy does it in your apps, or shows you where to click. It is off until you turn it on here.",
+      "unsupported": "Do needs an X11 session on Linux. On Wayland, apps cannot see Esc outside their own window, so nothing could stop a task.",
+      "enable": {
+        "title": "Turn on Do",
+        "subtitle": "Adds \"Do a Task\" to the Clipy menu, and a key you can hold to say the task."
+      },
+      "key": {
+        "title": "Do key",
+        "none": "No key yet. Pick one under Shortcuts, or use the Clipy menu.",
+        "set": "Hold {key}, say the task, let go.",
+        "button": "Shortcuts",
+        "unavailable": "Speaking a task is not available on this computer. Use the Clipy menu to type one."
+      },
+      "setupTitle": "Before the first task",
+      "ready": "Do is ready.",
+      "mode": {
+        "title": "How far it may go",
+        "preview": "Preview",
+        "previewHint": "Says what it would do. Clicks and types nothing.",
+        "background": "Background",
+        "backgroundHint": "Does the task without moving your mouse or taking over the window you are in.",
+        "guide": "Guide",
+        "guideHint": "Points at the next place and waits. You do every click yourself.",
+        "drive": "Drive",
+        "driveHint": "Uses your real mouse and keyboard. Touch either one and it pauses.",
+        "driveOff": "Turn on the Drive switch below first."
+      },
+      "drive": {
+        "title": "Allow Drive",
+        "subtitle": "Lets Clipy move your real mouse and type with your real keyboard. Some apps only work this way."
+      },
+      "always": "Clipy asks before it sends, deletes, pays, signs in, installs, runs or closes something, or changes a system setting. No answer means no. Esc twice stops it at any time.",
+      "brain": {
+        "title": "Who decides the next step",
+        "subtitle": "Clipy shows the window to a model of yours, which picks the next step.",
+        "claude": "My Claude plan",
+        "claudeHint": "Uses the Claude command line tool on this computer, signed in to your plan.",
+        "codex": "My Codex plan",
+        "codexHint": "Uses the Codex command line tool on this computer, signed in to your plan.",
+        "provider": "My own key",
+        "providerHint": "The model provider below, with your key.",
+        "providerShared": "This is the same model provider setting Clipy uses for your local recordings. Changing it here changes it there.",
+        "local": "A model on this computer",
+        "localHint": "Ollama or LM Studio. Nothing leaves this computer.",
+        "localApp": "Model app",
+        "localModel": "Model name",
+        "localModelPlaceholder": "The name shown in the app, for example qwen3:8b",
+        "save": "Save"
+      },
+      "pictures": {
+        "title": "Send pictures too",
+        "subtitle": "Also sends a picture of the window at each step, for apps whose text cannot be read. The model must accept pictures."
+      },
+      "data": {
+        "title": "What leaves this computer",
+        "titleLocal": "Nothing leaves this computer",
+        "what": "At each step, these go to {to}: your task, the app and window names, the address of an open web page, the text in the window the task works in (buttons, fields, and what is on the page), and what the earlier steps did. When it looks for an app to open, the names of apps here that match are part of that.",
+        "whatPictures": "At each step, these go to {to}: your task, the app and window names, the address of an open web page, the text in the window the task works in (buttons, fields, and what is on the page), pictures of that window, and what the earlier steps did. When it looks for an app to open, the names of apps here that match are part of that.",
+        "whatLocal": "At each step, {app} on this computer reads your task, the app and window names, the address of an open web page, the text in the window the task works in, and what the earlier steps did. When it looks for an app to open, the names of apps here that match are part of that.",
+        "whatLocalPictures": "At each step, {app} on this computer reads your task, the app and window names, the address of an open web page, the text in the window the task works in, pictures of that window, and what the earlier steps did. When it looks for an app to open, the names of apps here that match are part of that.",
+        "toClaude": "Anthropic, through the Claude command line tool and your own account",
+        "toCodex": "OpenAI, through the Codex command line tool and your own account",
+        "toProvider": "{name} ({host}), with your own key",
+        "voice": "Your voice stays here: Clipy turns a spoken task into text on this computer.",
+        "clipy": "None of it is sent to clipy.online.",
+        "terms": "What the company does with it follows its own terms for your account.",
+        "agreeWith": "Agree and use {name}",
+        "agreed": "You agreed to this.",
+        "saving": "Saving…",
+        "problem": "Not ready yet: {reason}"
+      },
+      "driver": {
+        "title": "Helper app",
+        "what": "Do needs a small helper app, cua-driver {version}. It is open source (MIT) and made by trycua. Clipy downloads it from GitHub, checks that it is exactly the version Clipy was tested with, and keeps it in the .config/clipy folder in your home folder.",
+        "can": "The helper can read the text of your open windows, take pictures of them, record your main display, and click and type for you. Clipy starts it only for a task and closes it after. Its usage reports and its own updates are turned off.",
+        "install": "Agree and install",
+        "installing": "Installing…",
+        "downloading": "Downloading… {percent}%",
+        "downloadingUnknown": "Downloading…",
+        "checking": "Checking the download…",
+        "unpacking": "Unpacking…",
+        "installed": "Installed, version {version}.",
+        "unsupported": "There is no helper app for this computer yet."
+      },
+      "permissions": {
+        "title": "Permissions",
+        "accessibility": "Accessibility",
+        "accessibilityHint": "Lets Clipy read the buttons and text in a window, click them for you, and see Esc so you can stop it.",
+        "screen": "Screen Recording",
+        "screenHint": "Lets Clipy record what it does, and look at windows whose text cannot be read.",
+        "allow": "Allow",
+        "allowed": "Allowed"
+      },
+      "record": {
+        "title": "Record each task",
+        "subtitle": "Adds a video of the part of the screen it worked in to Local recordings, with every step.",
+        "how": "While a task runs, Clipy records your main display on this computer, then keeps only that part and deletes the rest. If no window is open at the start, it keeps the whole screen and says so. This needs ffmpeg on this computer; without it you get the list of steps. The steps and pictures of the window also stay in .config/clipy/runs in your home folder."
+      }
     }
   },
   "ui": {
@@ -935,7 +1064,9 @@
         "right_control": "Right Ctrl",
         "right_shift": "Right Shift"
       },
-      "howToWindows": "Hold to dictate. For hands-free, press twice or hold the key and press Space (Space does not work with Ctrl, which keeps Ctrl+Space). Esc cancels. Dictate uses the transcription model from Settings, Transcription."
+      "howToWindows": "Hold to dictate. For hands-free, press twice or hold the key and press Space (Space does not work with Ctrl, which keeps Ctrl+Space). Esc cancels. Dictate uses the transcription model from Settings, Transcription.",
+      "doLabel": "Do a task",
+      "doHint": "Hold it, say what you want done, let go. Or tap it, talk, and tap again."
     }
   },
   "effects": {
@@ -2353,5 +2484,93 @@
     "movedTitle": "Recordings now save here:",
     "movedBody": "{path}. Press Start again to record.",
     "ok": "OK"
+  },
+  "act": {
+    "stopHint": "Esc twice to stop",
+    "phase": {
+      "listening": "Listening",
+      "hearing": "Got it",
+      "thinking": "Thinking",
+      "working": "Working",
+      "paused": "Paused",
+      "done": "Done",
+      "failed": "Did not finish",
+      "stopped": "Stopped"
+    },
+    "saving": "Nothing more is done. Saving the recording.",
+    "listeningHint": "Say what you want done, then let go.",
+    "hearingHint": "Turning your words into text on this computer.",
+    "mode": {
+      "preview": "Preview, clicks nothing",
+      "background": "Working in the background",
+      "drive": "With your mouse",
+      "guide": "Guide"
+    },
+    "recording": {
+      "window": "Recording",
+      "display": "Recording the whole screen"
+    },
+    "confirm": {
+      "title": {
+        "send": "Send this?",
+        "delete": "Delete this?",
+        "pay": "Pay for this?",
+        "credentials": "Use a sign-in here?",
+        "install": "Install this?",
+        "system": "Change a system setting?",
+        "close": "Close this?",
+        "run": "Run this?",
+        "unknown_target": "Go ahead with this?",
+        "other": "Go ahead with this?"
+      },
+      "place": "In {place}",
+      "allow": "Allow",
+      "deny": "Don't allow",
+      "countdown": "{seconds, plural, one {# second left, then it is a no} other {# seconds left, then it is a no}}"
+    },
+    "paused": {
+      "title": "Paused",
+      "byYou": "You used your mouse or keyboard, so Clipy stopped where it was.",
+      "asked": "Clipy is waiting.",
+      "continue": "Continue",
+      "stop": "Stop"
+    },
+    "guide": {
+      "title": "Your turn",
+      "next": "Done, next",
+      "stop": "Stop"
+    },
+    "ended": {
+      "title": {
+        "done": "Done",
+        "guide": "That was the last step",
+        "question": "Clipy needs to know something",
+        "limit": "Stopped at the limit",
+        "stopped": "Stopped",
+        "failed": "It did not work"
+      },
+      "failedFallback": "The task ended early.",
+      "see": "See what it did",
+      "saveGuide": "Save as a guide",
+      "opening": "Opening…",
+      "close": "Close",
+      "steps": "{count, plural, one {# step} other {# steps}}",
+      "status": {
+        "done": "done",
+        "failed": "did not work",
+        "refused": "not allowed",
+        "declined": "you did not allow it",
+        "planned": "planned",
+        "running": "started",
+        "waiting": "shown"
+      }
+    },
+    "box": {
+      "label": "What should Clipy do?",
+      "placeholder": "What should Clipy do?",
+      "beta": "Beta",
+      "hint": "Enter to start, Esc to close",
+      "starting": "Starting…"
+    }
   }
 }

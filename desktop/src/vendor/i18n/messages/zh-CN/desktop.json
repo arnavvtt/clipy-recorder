@@ -28,7 +28,8 @@
       "localProcessing": "正在处理…",
       "localReady": "已就绪",
       "signedInAs": "已登录：{email}",
-      "signOut": "退出登录"
+      "signOut": "退出登录",
+      "doTask": "执行任务（测试版）…"
     },
     "appMenu": {
       "checkForUpdates": "检查更新…",
@@ -87,7 +88,16 @@
       "clipboardClosedWhileRecording": "录制期间剪贴板历史保持关闭，这样你复制的内容不会出现在录制中。",
       "dictateNeedsModelLinux": "听写会在这台电脑上把你说的话转成文字。请在 Clipy 设置的转录中下载转录模型，然后再按住按键。",
       "updateReady": "Clipy {version} 已下载。退出 Clipy 时会自动安装，也可以在 Clipy 菜单中选择“重启以完成更新”。",
-      "updateReadyRestart": "Clipy {version} 已下载。请在 Clipy 菜单中选择“重启以完成更新”来安装。"
+      "updateReadyRestart": "Clipy {version} 已下载。请在 Clipy 菜单中选择“重启以完成更新”来安装。",
+      "doDone": "任务已完成。请在屏幕上的卡片中查看 Clipy 做了什么。",
+      "doQuestion": "Clipy 对你的任务有一个问题，请查看屏幕上的卡片。",
+      "doNotFinished": "任务没有完成。屏幕上的卡片说明了原因。",
+      "doStartFailed": "Clipy 无法听取你的任务：{reason}",
+      "doEndingSoon": "仍在聆听。任务将在 30 秒后自动开始。现在轻按你的 Do 键即可开始。",
+      "doNoWords": "没有听到语音，因此没有执行任何操作。",
+      "doFailed": "Clipy 无法把你的话转成文字，因此没有执行任何操作。",
+      "doInterrupted": "录制开始了，Clipy 已停止聆听。没有执行任何操作。",
+      "doNeedsModel": "Do 会在这台电脑上把你说的话转成文字。请在 Clipy 设置的转录中下载转录模型，然后再按住按键。你也可以从 Clipy 菜单输入任务。"
     },
     "windowTitles": {
       "whatsNew": "Clipy 新功能",
@@ -99,7 +109,8 @@
       "notes": "笔记",
       "localRecording": "Clipy 录制内容",
       "localLibrary": "Clipy 本地资源库",
-      "dictation": "Clipy 听写"
+      "dictation": "Clipy 听写",
+      "do": "Clipy Do"
     },
     "localExport": {
       "saveVideoTitle": "保存视频",
@@ -179,7 +190,23 @@
       "localUploadSignIn": "登录 Clipy 后即可上传此录制。",
       "localUploadCancelled": "已取消上传。",
       "localUploadFailed": "上传未完成。请检查网络连接后重试。",
-      "advancedDuringRecording": "请先结束或取消录制。高级设置从下一次录制开始生效。"
+      "advancedDuringRecording": "请先结束或取消录制。高级设置从下一次录制开始生效。",
+      "doKeyInUse": "Show、Dictate 或 Do 已在使用这个按键。请换一个按键，或先在那里清除它。",
+      "doUnsupported": "在 Linux 上，Do 需要 X11 会话。在 Wayland 上，应用无法在自己的窗口之外检测到 Esc，任务将无法停止。",
+      "doOff": "Do 已关闭。请在 Clipy 设置的 Do 中开启。",
+      "doRunning": "Clipy 正在执行一个任务。请先按两次 Esc 停止它。",
+      "doRecording": "Clipy 正在录制。请先结束录制，然后再试。",
+      "doNeedsAccessibility": "Do 需要辅助功能权限。请在系统设置的隐私与安全性、辅助功能中开启 Clipy。",
+      "doNoDriver": "Do 需要它的辅助应用。请在 Clipy 设置的 Do 中安装。",
+      "doNoProvider": "请在 Clipy 设置的 Do 中选择模型提供商。",
+      "doNoLocalModel": "请在 Clipy 设置的 Do 中输入这台电脑上某个模型的名称。",
+      "doCloudModel": "这是云端模型，不在这台电脑上运行。请选择你已下载的模型。",
+      "doNotAgreed": "在任务向模型发送任何内容之前，Clipy 会先征得你的同意。请在 Clipy 设置的 Do 中阅读并同意。",
+      "doNoStopKey": "Clipy 无法监听 Esc，因此任务没有开始。请关闭其他占用键盘的应用，然后重试。",
+      "doInstalling": "辅助应用已在安装中。",
+      "doInstallFailed": "辅助应用未能安装：{reason}",
+      "doNotYourClick": "请用你自己的鼠标点击 Allow。其他应用发送的点击无效。",
+      "doNoRecording": "此任务在你的资源库中没有录制。"
     },
     "sources": {
       "chooseInSystemDialogLinux": "在系统对话框中选择"

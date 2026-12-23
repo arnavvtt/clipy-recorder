@@ -891,6 +891,10 @@ fn poll_loop(
         .map(|capture| WindowEvidenceScope::new(capture.window_id));
     let mut recorded_buttons: [bool; 5] = [false; 5];
     let mut recorded_keys: [bool; KEY_STATES] = [false; KEY_STATES];
+    // Browsers name what is inside a page only once asked. Ask the app being
+    // recorded, ahead of the clicks; dropped with this thread, which undoes it.
+    #[cfg(target_os = "macos")]
+    let mut page_labels = crate::web_accessibility::macos::PageLabels::start();
     #[cfg(target_os = "macos")]
     let mut capture_sampler = capture.map(|capture| {
         let previous = capture.initial;
@@ -1224,6 +1228,14 @@ fn poll_loop(
                 return;
             };
             let pos = (sample.x, sample.y);
+
+            #[cfg(target_os = "macos")]
+            if evidence_scope
+                .as_mut()
+                .is_none_or(|scope| scope.admits_press(pos.0, pos.1))
+            {
+                page_labels.over(foreign_window_owner_at(pos.0 as f64, pos.1 as f64));
+            }
 
             if last_pos != Some(pos) {
                 events.lock().push(CursorEvent::Move {
@@ -1987,18 +1999,51 @@ fn linux_set_click_through<R: tauri::Runtime>(
     let target = window.clone();
     window.run_on_main_thread(move || {
         use gtk::prelude::*;
+        use linux_apply_click_through as apply;
+        use std::{cell::Cell, rc::Rc};
+        /// On the window itself, so it lives and dies with it.
+        const SWITCH: &str = "clipy-click-through";
         let Ok(gtk_window) = target.gtk_window() else {
             return;
         };
+        // SAFETY: only this function reads or writes `SWITCH`, always as an
+        // `Rc<Cell<bool>>`, and only on the GTK main thread.
+        let known = unsafe { gtk_window.data::<Rc<Cell<bool>>>(SWITCH).map(|switch| switch.as_ref().clone()) };
+        match known {
+            Some(switch) => switch.set(ignore),
+            None => {
+                let switch = Rc::new(Cell::new(ignore));
+                // SAFETY: as above.
+                unsafe { gtk_window.set_data(SWITCH, switch.clone()) };
+                // A window manager that puts its own frame around the window
+                // (Xfce) only learns a shape set while the window is shown,
+                // and otherwise keeps a frame that takes every click.
+                gtk_window.connect_map_event(move |window, _| {
+                    if switch.get() {
+                        apply(window, true);
+                    }
+                    gtk::glib::Propagation::Proceed
+                });
+            }
+        }
         if ignore {
             gtk_window.realize();
-            if let Some(gdk_window) = gtk_window.window() {
-                gdk_window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0);
-            }
-        } else {
-            gtk_window.input_shape_combine_region(None);
         }
+        apply(&gtk_window, ignore);
     })
+}
+
+/// GTK main thread.
+#[cfg(target_os = "linux")]
+fn linux_apply_click_through(window: &gtk::ApplicationWindow, ignore: bool) {
+    use gtk::prelude::*;
+    if ignore {
+        if let Some(gdk_window) = window.window() {
+            gdk_window.input_shape_combine_region(&gtk::cairo::Region::create(), 0, 0);
+        }
+    } else {
+        window.input_shape_combine_region(None);
+    }
 }
 
 /// The accessibility element under (x, y), resolved inside the app that owns
@@ -2265,172 +2310,11 @@ fn accessibility_element_info_at_unguarded(
     x: i32,
     y: i32,
 ) -> Option<(Option<String>, Option<String>)> {
-    use std::ffi::c_void;
-    use std::os::raw::c_char;
+    use crate::web_accessibility::{label_for, macos::Owned};
 
-    const K_CFSTRING_ENCODING_UTF8: u32 = 0x0800_0100;
-    const K_AX_ERROR_SUCCESS: i32 = 0;
-    const LABEL_MAX_CHARS: usize = 200;
-
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        fn AXUIElementCopyAttributeValue(
-            element: *mut c_void,
-            attribute: *const c_void,
-            value: *mut *mut c_void,
-        ) -> i32;
-    }
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    extern "C" {
-        fn CFStringCreateWithCString(
-            alloc: *const c_void,
-            c_str: *const u8,
-            encoding: u32,
-        ) -> *const c_void;
-        fn CFStringGetCString(
-            the_string: *const c_void,
-            buffer: *mut c_char,
-            buffer_size: isize,
-            encoding: u32,
-        ) -> u8;
-        fn CFGetTypeID(cf: *const c_void) -> usize;
-        fn CFStringGetTypeID() -> usize;
-        fn CFRelease(cf: *const c_void);
-    }
-
-    unsafe fn make_cf_string(bytes: &[u8]) -> *const c_void {
-        CFStringCreateWithCString(std::ptr::null(), bytes.as_ptr(), K_CFSTRING_ENCODING_UTF8)
-    }
-
-    unsafe fn copy_attribute(
-        element: *mut c_void,
-        attribute: *const c_void,
-    ) -> Option<*mut c_void> {
-        if element.is_null() || attribute.is_null() {
-            return None;
-        }
-        let mut value = std::ptr::null_mut();
-        if AXUIElementCopyAttributeValue(element, attribute, &mut value) == K_AX_ERROR_SUCCESS
-            && !value.is_null()
-        {
-            Some(value)
-        } else {
-            None
-        }
-    }
-
-    /// Extract a CF value into a trimmed, capped Rust string — only when it
-    /// actually IS a CFString (AXValue can be CFNumber/CFBoolean).
-    unsafe fn cf_value_to_string(value: *const c_void) -> Option<String> {
-        if value.is_null() || CFGetTypeID(value) != CFStringGetTypeID() {
-            return None;
-        }
-        let mut buf = [0i8 as c_char; 1024];
-        if CFStringGetCString(
-            value,
-            buf.as_mut_ptr(),
-            buf.len() as isize,
-            K_CFSTRING_ENCODING_UTF8,
-        ) == 0
-        {
-            return None;
-        }
-        let raw = std::ffi::CStr::from_ptr(buf.as_ptr()).to_string_lossy();
-        let cleaned: String = raw
-            .replace(['\r', '\n', '\t'], " ")
-            .trim()
-            .chars()
-            .take(LABEL_MAX_CHARS)
-            .collect();
-        if cleaned.is_empty() {
-            None
-        } else {
-            Some(cleaned)
-        }
-    }
-
-    unsafe {
-        let role_attr = make_cf_string(b"AXRole\0");
-        let parent_attr = make_cf_string(b"AXParent\0");
-        let title_attr = make_cf_string(b"AXTitle\0");
-        let description_attr = make_cf_string(b"AXDescription\0");
-        let value_attr = make_cf_string(b"AXValue\0");
-        let release_attrs = |attrs: [*const c_void; 5]| {
-            for attr in attrs {
-                if !attr.is_null() {
-                    CFRelease(attr);
-                }
-            }
-        };
-        let attrs = [
-            role_attr,
-            parent_attr,
-            title_attr,
-            description_attr,
-            value_attr,
-        ];
-        if attrs.iter().any(|attr| attr.is_null()) {
-            release_attrs(attrs);
-            return None;
-        }
-
-        let Some(element) = foreign_element_at(x, y) else {
-            release_attrs(attrs);
-            return None;
-        };
-
-        // Walk up a few ancestors: icons/labels inside buttons often carry
-        // no title themselves while the wrapping AXButton does. The role
-        // reported is the role of whichever node supplied the label.
-        let mut leaf_role: Option<String> = None;
-        let mut found: Option<(Option<String>, Option<String>)> = None;
-        let mut current = element;
-        for depth in 0..4 {
-            let role = copy_attribute(current, role_attr).and_then(|value| {
-                let s = cf_value_to_string(value as *const c_void);
-                CFRelease(value as *const c_void);
-                s
-            });
-            if depth == 0 {
-                leaf_role = role.clone();
-            }
-            let mut label: Option<String> = None;
-            for attr in [title_attr, description_attr] {
-                if label.is_some() {
-                    break;
-                }
-                if let Some(value) = copy_attribute(current, attr) {
-                    label = cf_value_to_string(value as *const c_void);
-                    CFRelease(value as *const c_void);
-                }
-            }
-            // AXValue is on-screen text for static text nodes; for inputs
-            // it is the user's typed content — deliberately not captured.
-            if label.is_none() && role.as_deref() == Some("AXStaticText") {
-                if let Some(value) = copy_attribute(current, value_attr) {
-                    label = cf_value_to_string(value as *const c_void);
-                    CFRelease(value as *const c_void);
-                }
-            }
-            if let Some(label) = label {
-                found = Some((role, Some(label)));
-                break;
-            }
-            let Some(parent) = copy_attribute(current, parent_attr) else {
-                break;
-            };
-            CFRelease(current as *const c_void);
-            current = parent;
-        }
-        CFRelease(current as *const c_void);
-        release_attrs(attrs);
-
-        match found {
-            Some(info) => Some(info),
-            None => leaf_role.map(|role| (Some(role), None)),
-        }
-    }
+    // SAFETY: `foreign_element_at` hands over a +1 reference.
+    let element = unsafe { Owned::new(foreign_element_at(x, y)?) }?;
+    label_for(element)
 }
 
 #[cfg(target_os = "macos")]

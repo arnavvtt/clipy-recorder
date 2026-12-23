@@ -844,6 +844,7 @@ dependencies = [
  "cap-camera-ffmpeg",
  "cc",
  "cidre",
+ "clipy-local-act",
  "clipy-local-edition",
  "clipy-local-meetings",
  "clipy-local-moments",
@@ -899,6 +900,29 @@ dependencies = [
  "windows-capture",
  "windows-core 0.61.2",
  "x11rb",
+ "zip 4.6.1",
+]
+
+[[package]]
+name = "clipy-local-act"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "clipy-local-moments",
+ "flate2",
+ "libc",
+ "png 0.18.1",
+ "regex",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.18",
+ "time",
+ "tokio",
+ "unicode-normalization",
  "zip 4.6.1",
 ]
 
@@ -6732,6 +6756,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6e4313cd5fcd3dad5cafa179702e2b244f760991f45397d14d4ebf38247da75"
 
 [[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
+
+[[package]]
 name = "unicode-segmentation"
 version = "1.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8445,8 +8478,10 @@ checksum = "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1"
 dependencies = [
  "arbitrary",
  "crc32fast",
+ "flate2",
  "indexmap 2.14.0",
  "memchr",
+ "zopfli",
 ]
 
 [[package]]

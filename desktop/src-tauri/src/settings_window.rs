@@ -12,7 +12,7 @@ pub const LABEL: &str = "settings";
 /// Asks an open window to show a tab.
 const EVENT_TAB: &str = "settings-window:tab";
 /// The tabs the page knows. Anything else opens it on its first tab.
-const TABS: [&str; 5] = ["enhance", "video", "transcription", "preferences", "shortcuts"];
+const TABS: [&str; 6] = ["enhance", "video", "transcription", "preferences", "do", "shortcuts"];
 
 #[tauri::command]
 pub async fn show_settings_window(app: AppHandle, tab: Option<String>) -> Result<(), String> {

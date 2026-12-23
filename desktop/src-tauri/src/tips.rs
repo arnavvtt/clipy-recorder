@@ -192,7 +192,7 @@ const AUTO_HIDE_MS: u64 = 14_000;
 /// the paste and dictionary pop-ups, the dictation pill, the clipboard
 /// picker, the recording controls and hint, the camera bubble and its
 /// controls, speaker notes and the share window.
-const FLOATING_WINDOWS: [&str; 11] = [
+const FLOATING_WINDOWS: [&str; 14] = [
     "main",
     "paste-fallback",
     "dictionary-toast",
@@ -204,6 +204,9 @@ const FLOATING_WINDOWS: [&str; 11] = [
     "webcam-controls",
     "notes",
     "share",
+    "act-companion",
+    "act-card",
+    "act-box",
 ];
 /// The setup window. While it exists, setup is on screen.
 const ONBOARDING_LABEL: &str = "onboarding";

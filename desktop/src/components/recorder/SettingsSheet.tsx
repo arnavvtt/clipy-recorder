@@ -33,13 +33,14 @@ import { LocalPreferences } from "../../edition-local/LocalPreferences";
 import { CameraLookRows } from "./CameraLookRows";
 import { CameraViewRows } from "./CameraViewRows";
 import { AdvancedTab } from "./AdvancedTab";
+import { DoTab } from "./DoTab";
 import { ShortcutsEditor } from "./ShortcutsEditor";
 import { TranscriptionTab } from "./TranscriptionTab";
 import { WindowCaptureChoice } from "./WindowCaptureChoice";
 import { RecordingsLocationRow } from "../RecordingsLocation";
-import { Icon, InlineSelect, PrimaryButton, SectionTitle, SettingRow, Switch, tabKeyTarget, type IconName } from "./ui";
+import { Badge, Icon, InlineSelect, PrimaryButton, SectionTitle, SettingRow, Switch, tabKeyTarget, type IconName } from "./ui";
 
-export type SettingsTab = "enhance" | "video" | "transcription" | "preferences" | "shortcuts" | "advanced";
+export type SettingsTab = "enhance" | "video" | "transcription" | "preferences" | "do" | "shortcuts" | "advanced";
 
 /**
  * Transcription has its own tab in the official app, Mac and Windows (the
@@ -54,6 +55,7 @@ export const SETTINGS_TABS: SettingsTab[] = [
   "video",
   ...(HAS_TRANSCRIPTION_TAB ? (["transcription"] as const) : []),
   "preferences",
+  "do",
   "shortcuts",
   "advanced",
 ];
@@ -63,6 +65,7 @@ const TAB_ICONS: Record<SettingsTab, IconName> = {
   video: "video",
   transcription: "waveform",
   preferences: "settings",
+  do: "cursor",
   shortcuts: "keyboard",
   advanced: "bug",
 };
@@ -286,7 +289,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
 
   const initials = (p.user?.name ?? p.user?.email ?? "").split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase() ?? "").join("") || "·";
 
-  const tabs = SETTINGS_TABS.map((value) => ({ value, label: t(`tabs.${value}`) }));
+  const tabs = SETTINGS_TABS.map((value) => ({ value, label: t(`tabs.${value}`), badge: value === "do" ? t("do.beta") : undefined }));
 
   const body = (
     <>
@@ -467,6 +470,12 @@ export function SettingsSheet(p: SettingsSheetProps) {
         {tab === "transcription" && HAS_TRANSCRIPTION_TAB && (
           <div key="transcription" className="clipy-fade-in pb-4">
             <TranscriptionTab />
+          </div>
+        )}
+
+        {tab === "do" && (
+          <div key="do" className="clipy-fade-in pb-4">
+            <DoTab onShortcuts={() => setTab("shortcuts")} />
           </div>
         )}
 
@@ -728,14 +737,14 @@ function SettingsWindowLayout({
   panelId,
 }: {
   title: string;
-  tabs: Array<{ value: SettingsTab; label: string }>;
+  tabs: Array<{ value: SettingsTab; label: string; badge?: string }>;
   tab: SettingsTab;
   onTab: (tab: SettingsTab) => void;
   body: ReactNode;
   panelId: string;
 }) {
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
-  const current = tabs.find((item) => item.value === tab)?.label ?? title;
+  const current = tabs.find((item) => item.value === tab);
   return (
     <main className="clipy-settings flex h-screen w-screen overflow-hidden bg-surface text-ink-text">
       <nav
@@ -777,6 +786,7 @@ function SettingsWindowLayout({
               >
                 <Icon name={TAB_ICONS[item.value]} size={17} className={active ? "text-flash-600" : undefined} />
                 <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                {item.badge && <>{" "}<Badge>{item.badge}</Badge></>}
               </button>
             );
           })}
@@ -784,8 +794,9 @@ function SettingsWindowLayout({
       </nav>
       <section className="flex min-w-0 flex-1 flex-col">
         <header data-tauri-drag-region className={`shrink-0 select-none border-b border-subtle px-8 pb-3 ${isMacOS ? "pt-9" : "pt-6"}`}>
-          <h1 data-tauri-drag-region className="text-[22px] font-bold tracking-tight text-ink-text">
-            {current}
+          <h1 data-tauri-drag-region className="flex items-center gap-2 text-[22px] font-bold tracking-tight text-ink-text">
+            {current?.label ?? title}
+            {current?.badge && <>{" "}<Badge>{current.badge}</Badge></>}
           </h1>
         </header>
         <div id={panelId} role="tabpanel" aria-labelledby={`${panelId}-${tab}`} className="clipy-scroll">

@@ -199,6 +199,7 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             "settings" => crate::settings_window::open_from_menu(app),
             "local_library" => crate::local::library::open_from_menu(app),
             "pointer" => crate::pointer::toggle_pointer_mode(app),
+            "do_task" => crate::act::open_box_from_menu(app),
             "quit" => app.exit(0),
             other => tracing::warn!("unhandled tray menu id: {}", other),
         })
@@ -301,22 +302,25 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         }
     });
 
-    let tray_for_auth = tray.clone();
-    let app_for_auth = app.clone();
-    let current_state_for_auth = current_state.clone();
-    app.listen_any(crate::auth::AUTH_STATE_EVENT, move |_| {
-        let signed_in = crate::edition::can_start_recording(&app_for_auth);
-        let state = current_state_for_auth.lock().clone();
-        let offer_upgrade = should_offer_upgrade(&app_for_auth);
-        match build_menu(&app_for_auth, &state, signed_in, offer_upgrade) {
-            Ok(menu) => {
-                if let Err(err) = tray_for_auth.lock().set_menu(Some(menu)) {
-                    tracing::warn!("failed to apply auth-aware tray menu: {err:#}");
+    // What the idle menu offers changed: an account, or Do turned on or off.
+    for event in [crate::auth::AUTH_STATE_EVENT, crate::act::EVENT_SETTINGS] {
+        let tray_for_auth = tray.clone();
+        let app_for_auth = app.clone();
+        let current_state_for_auth = current_state.clone();
+        app.listen_any(event, move |_| {
+            let signed_in = crate::edition::can_start_recording(&app_for_auth);
+            let state = current_state_for_auth.lock().clone();
+            let offer_upgrade = should_offer_upgrade(&app_for_auth);
+            match build_menu(&app_for_auth, &state, signed_in, offer_upgrade) {
+                Ok(menu) => {
+                    if let Err(err) = tray_for_auth.lock().set_menu(Some(menu)) {
+                        tracing::warn!("failed to apply auth-aware tray menu: {err:#}");
+                    }
                 }
+                Err(err) => tracing::warn!("failed to rebuild tray menu after auth change: {err:#}"),
             }
-            Err(err) => tracing::warn!("failed to rebuild tray menu after auth change: {err:#}"),
-        }
-    });
+        });
+    }
 
     // The upgrade item depends on the plan, which is only known after the
     // first entitlement fetch.
@@ -502,7 +506,15 @@ fn build_menu<R: Runtime>(
             if let Some(restart_update) = &restart_update {
                 items.push(restart_update);
             }
-            items.extend([&pointer as &dyn tauri::menu::IsMenuItem<R>, &separator]);
+            items.push(&pointer);
+            // Only once Do is turned on in Settings.
+            let do_task = crate::act::settings::enabled(app)
+                .then(|| MenuItem::with_id(app, "do_task", t("tray.doTask"), true, None::<&str>))
+                .transpose()?;
+            if let Some(do_task) = &do_task {
+                items.push(do_task);
+            }
+            items.push(&separator);
             if placement == OpenItemPlacement::WithWindows {
                 items.push(&open_window);
             }

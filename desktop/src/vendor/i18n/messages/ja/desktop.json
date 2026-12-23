@@ -28,7 +28,8 @@
       "localProcessing": "処理中…",
       "localReady": "完了",
       "signedInAs": "{email} でサインイン中",
-      "signOut": "サインアウト"
+      "signOut": "サインアウト",
+      "doTask": "作業を頼む（ベータ版）…"
     },
     "appMenu": {
       "checkForUpdates": "アップデートを確認…",
@@ -87,7 +88,16 @@
       "clipboardClosedWhileRecording": "録画中はクリップボード履歴を閉じたままにするため、コピーした内容は録画に映りません。",
       "dictateNeedsModelLinux": "音声入力はこのコンピューター上で話した言葉を文字にします。Clipy の設定の文字起こしで文字起こしモデルをダウンロードしてから、もう一度キーを押し続けてください。",
       "updateReady": "Clipy {version} をダウンロードしました。Clipy を終了するとインストールされます。Clipy のメニューで「再起動してアップデートを完了」を選ぶこともできます。",
-      "updateReadyRestart": "Clipy {version} をダウンロードしました。インストールするには、Clipy のメニューで「再起動してアップデートを完了」を選んでください。"
+      "updateReadyRestart": "Clipy {version} をダウンロードしました。インストールするには、Clipy のメニューで「再起動してアップデートを完了」を選んでください。",
+      "doDone": "作業が終わりました。Clipy がしたことは画面のカードで確認できます。",
+      "doQuestion": "作業について Clipy から質問があります。画面のカードをご覧ください。",
+      "doNotFinished": "作業は終わっていません。理由は画面のカードに表示されています。",
+      "doStartFailed": "作業の内容を聞き取れませんでした: {reason}",
+      "doEndingSoon": "聞き取りを続けています。作業は 30 秒後に自動で始まります。今すぐ始めるには Do キーをタップしてください。",
+      "doNoWords": "声が聞こえなかったため、何も行いませんでした。",
+      "doFailed": "話した言葉を文字にできなかったため、何も行いませんでした。",
+      "doInterrupted": "録画が始まったため、聞き取りを停止しました。何も行っていません。",
+      "doNeedsModel": "Do はこのコンピューター上で話した言葉を文字にします。Clipy の設定の文字起こしで文字起こしモデルをダウンロードしてから、もう一度キーを押し続けてください。Clipy のメニューから作業を入力することもできます。"
     },
     "windowTitles": {
       "whatsNew": "Clipy の新機能",
@@ -99,7 +109,8 @@
       "notes": "メモ",
       "localRecording": "Clipy の録画",
       "localLibrary": "Clipy ローカルライブラリ",
-      "dictation": "Clipy 音声入力"
+      "dictation": "Clipy 音声入力",
+      "do": "Clipy Do"
     },
     "localExport": {
       "saveVideoTitle": "動画を保存",
@@ -179,7 +190,23 @@
       "localUploadSignIn": "この録画をアップロードするには Clipy にサインインしてください。",
       "localUploadCancelled": "アップロードをキャンセルしました。",
       "localUploadFailed": "アップロードが完了しませんでした。接続を確認して、もう一度お試しください。",
-      "advancedDuringRecording": "先に録画を終了するかキャンセルしてください。詳細設定は次の録画から反映されます。"
+      "advancedDuringRecording": "先に録画を終了するかキャンセルしてください。詳細設定は次の録画から反映されます。",
+      "doKeyInUse": "そのキーは Show、Dictate、Do のどれかで使われています。別のキーを選ぶか、先にそちらで解除してください。",
+      "doUnsupported": "Linux では、Do に X11 セッションが必要です。Wayland ではアプリが自分のウィンドウの外で Esc を検知できないため、作業を止める方法がなくなります。",
+      "doOff": "Do はオフです。Clipy の設定の Do でオンにしてください。",
+      "doRunning": "Clipy はすでに作業中です。先に Esc を 2 回押して止めてください。",
+      "doRecording": "Clipy は録画中です。先に録画を終えてから、もう一度頼んでください。",
+      "doNeedsAccessibility": "Do にはアクセシビリティの許可が必要です。システム設定のプライバシーとセキュリティ、アクセシビリティで Clipy をオンにしてください。",
+      "doNoDriver": "Do には補助アプリが必要です。Clipy の設定の Do でインストールしてください。",
+      "doNoProvider": "Clipy の設定の Do でモデルの提供元を選んでください。",
+      "doNoLocalModel": "Clipy の設定の Do に、このコンピューターにあるモデルの名前を入力してください。",
+      "doCloudModel": "それはクラウドのモデルで、このコンピューターでは動きません。ダウンロードしたモデルを選んでください。",
+      "doNotAgreed": "作業の内容をモデルに送る前に、Clipy は確認します。Clipy の設定の Do で内容を読み、同意してください。",
+      "doNoStopKey": "Clipy が Esc キーを監視できなかったため、作業を始めませんでした。キーボードを占有しているほかのアプリを閉じて、もう一度お試しください。",
+      "doInstalling": "補助アプリはすでにインストール中です。",
+      "doInstallFailed": "補助アプリをインストールできませんでした: {reason}",
+      "doNotYourClick": "自分のマウスで Allow をクリックしてください。ほかのアプリが送ったクリックは無効です。",
+      "doNoRecording": "この作業の録画はライブラリにありません。"
     },
     "sources": {
       "chooseInSystemDialogLinux": "システムのダイアログで選択"

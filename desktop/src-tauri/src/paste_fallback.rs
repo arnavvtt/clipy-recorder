@@ -322,7 +322,8 @@ mod mac {
         fn from(kind: TalkKind) -> Self {
             match kind {
                 TalkKind::Show => DictationKind::Show,
-                TalkKind::Dictate => DictationKind::Dictate,
+                // A task is never pasted; it starts a run (`act.rs`).
+                TalkKind::Dictate | TalkKind::Do => DictationKind::Dictate,
             }
         }
     }

@@ -28,7 +28,8 @@
       "localProcessing": "Procesando…",
       "localReady": "Listo",
       "signedInAs": "Sesión iniciada como {email}",
-      "signOut": "Cerrar sesión"
+      "signOut": "Cerrar sesión",
+      "doTask": "Hacer una tarea (beta)…"
     },
     "appMenu": {
       "checkForUpdates": "Buscar actualizaciones…",
@@ -87,7 +88,16 @@
       "clipboardClosedWhileRecording": "El historial del portapapeles permanece cerrado mientras grabas, para que lo que copiaste quede fuera de la grabación.",
       "dictateNeedsModelLinux": "Dictar convierte tus palabras en texto en este equipo. Descarga un modelo de transcripción en Ajustes de Clipy, Transcripción y vuelve a mantener pulsada la tecla.",
       "updateReady": "Clipy {version} ya está descargado. Se instala cuando cierras Clipy, o elige Reiniciar para terminar la actualización en el menú de Clipy.",
-      "updateReadyRestart": "Clipy {version} ya está descargado. Para instalarlo, elige Reiniciar para terminar la actualización en el menú de Clipy."
+      "updateReadyRestart": "Clipy {version} ya está descargado. Para instalarlo, elige Reiniciar para terminar la actualización en el menú de Clipy.",
+      "doDone": "Tu tarea está lista. Mira lo que hizo Clipy en la tarjeta de tu pantalla.",
+      "doQuestion": "Clipy tiene una pregunta sobre tu tarea. Está en la tarjeta de tu pantalla.",
+      "doNotFinished": "Tu tarea no está terminada. La tarjeta de tu pantalla dice por qué.",
+      "doStartFailed": "Clipy no pudo escuchar tu tarea: {reason}",
+      "doEndingSoon": "Sigue escuchando. Tu tarea empieza sola en 30 segundos. Toca tu tecla de Do para empezarla ahora.",
+      "doNoWords": "No se oyó ninguna voz, así que no se hizo nada.",
+      "doFailed": "Clipy no pudo convertir tus palabras en texto, así que no se hizo nada.",
+      "doInterrupted": "Clipy dejó de escuchar porque empezó una grabación. No se hizo nada.",
+      "doNeedsModel": "Do convierte tus palabras en texto en este equipo. Descarga un modelo de transcripción en Ajustes de Clipy, Transcripción y vuelve a mantener pulsada la tecla. También puedes escribir una tarea desde el menú de Clipy."
     },
     "windowTitles": {
       "whatsNew": "Novedades de Clipy",
@@ -99,7 +109,8 @@
       "notes": "Notas",
       "localRecording": "Grabación de Clipy",
       "localLibrary": "Biblioteca local de Clipy",
-      "dictation": "Dictado de Clipy"
+      "dictation": "Dictado de Clipy",
+      "do": "Clipy Do"
     },
     "localExport": {
       "saveVideoTitle": "Guardar vídeo",
@@ -179,7 +190,23 @@
       "localUploadSignIn": "Inicia sesión en Clipy para subir esta grabación.",
       "localUploadCancelled": "Subida cancelada.",
       "localUploadFailed": "La subida no terminó. Comprueba tu conexión e inténtalo de nuevo.",
-      "advancedDuringRecording": "Termina o cancela la grabación primero. Los ajustes avanzados se aplican desde tu próxima grabación."
+      "advancedDuringRecording": "Termina o cancela la grabación primero. Los ajustes avanzados se aplican desde tu próxima grabación.",
+      "doKeyInUse": "Mostrar, Dictar o Do ya usa esa tecla. Elige otra tecla o quítala allí primero.",
+      "doUnsupported": "Do necesita una sesión X11 en Linux. En Wayland, las apps no pueden ver Esc fuera de su propia ventana, así que nada podría detener una tarea.",
+      "doOff": "Do está desactivado. Actívalo en Ajustes de Clipy, Do.",
+      "doRunning": "Clipy ya está haciendo una tarea. Pulsa Esc dos veces para detenerla primero.",
+      "doRecording": "Clipy está grabando. Termina la grabación primero y vuelve a pedirlo.",
+      "doNeedsAccessibility": "Do necesita acceso de Accesibilidad. Activa Clipy en Ajustes del Sistema, Privacidad y seguridad, Accesibilidad.",
+      "doNoDriver": "Do necesita su app auxiliar. Instálala en Ajustes de Clipy, Do.",
+      "doNoProvider": "Elige un proveedor de modelos en Ajustes de Clipy, Do.",
+      "doNoLocalModel": "Escribe el nombre de un modelo de este equipo en Ajustes de Clipy, Do.",
+      "doCloudModel": "Ese es un modelo en la nube: no funciona en este equipo. Elige un modelo que hayas descargado.",
+      "doNotAgreed": "Clipy pregunta antes de que una tarea envíe algo a un modelo. Léelo y acéptalo en Ajustes de Clipy, Do.",
+      "doNoStopKey": "Clipy no pudo vigilar la tecla Esc, así que la tarea no empezó. Cierra otras apps que controlen el teclado e inténtalo de nuevo.",
+      "doInstalling": "La app auxiliar ya se está instalando.",
+      "doInstallFailed": "La app auxiliar no se instaló: {reason}",
+      "doNotYourClick": "Haz clic en Permitir (Allow) con tu propio ratón. Los clics enviados por otras apps no cuentan.",
+      "doNoRecording": "Esta tarea no tiene grabación en tu biblioteca."
     },
     "sources": {
       "chooseInSystemDialogLinux": "Elegir en el cuadro de diálogo del sistema"

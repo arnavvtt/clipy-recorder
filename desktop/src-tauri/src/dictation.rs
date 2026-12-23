@@ -1679,6 +1679,8 @@ pub(crate) mod pill {
         if WANTED.lock().is_some() {
             let _ = app.emit_to(LABEL, EVENT_LEVEL, level);
         }
+        // A task spoken with the Do key shows its own companion instead.
+        crate::act::overlay::level(app, level);
     }
 
     fn place_and_show(app: &AppHandle) -> Result<(), String> {

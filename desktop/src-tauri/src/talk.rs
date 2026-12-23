@@ -198,18 +198,25 @@ const WORDS_WAIT_AFTER_STOP: Duration = Duration::from_secs(60);
 /// The show key (words and recording). The name predates dictation.
 const KEY_STORE: &str = "talk_key";
 const DICTATE_KEY_STORE: &str = "dictate_key";
+/// The Do key. Nothing is stored, and nothing listens, until the person has
+/// turned Do on (`act::settings`) and picked a key.
+const DO_KEY_STORE: &str = "do_key";
 /// Pause playing media for the length of a take. Off unless turned on.
 const PAUSE_MEDIA_STORE: &str = "talk_pause_media";
 /// Play a short sound when a take starts and ends. On unless turned off.
 const SOUNDS_STORE: &str = "talk_sounds";
 
-/// The two kinds of talk take, each with its own key.
+/// The kinds of talk take, each with its own key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum TalkKind {
     /// Words and the recording's AREC path: the agent sees what you showed.
     Show,
     /// Words only, like dictation. Only the microphone is captured.
     Dictate,
+    /// A task for Clipy to do (`act.rs`). The take itself is a dictation,
+    /// always transcribed on this computer; its words start a run instead of
+    /// being pasted.
+    Do,
 }
 
 impl TalkKind {
@@ -217,8 +224,14 @@ impl TalkKind {
         match value {
             "show" => Some(Self::Show),
             "dictate" => Some(Self::Dictate),
+            "do" => Some(Self::Do),
             _ => None,
         }
+    }
+
+    /// Only the microphone is captured, no screen recording.
+    pub(crate) fn voice_only(self) -> bool {
+        self != Self::Show
     }
 }
 
@@ -315,7 +328,7 @@ pub(crate) fn compose_paste(kind: TalkKind, words: Option<&str>, arec: &Path) ->
     let words = words.map(str::trim).filter(|w| !w.is_empty());
     let path = arec.to_string_lossy();
     match kind {
-        TalkKind::Dictate => words.map(str::to_string),
+        TalkKind::Dictate | TalkKind::Do => words.map(str::to_string),
         TalkKind::Show => Some(match words {
             Some(words) => format!("{words}\n\nClipy recording: {path}"),
             None => format!("Clipy recording: {path}"),
@@ -416,7 +429,7 @@ impl TalkTracker {
     /// dictation; a show take keeps `SHOW_STOP_TAP_MAX_MS`.
     pub(crate) fn for_kind(kind: TalkKind) -> Self {
         Self {
-            stop_on_any_press: kind == TalkKind::Dictate,
+            stop_on_any_press: kind.voice_only(),
             ..Self::default()
         }
     }
@@ -664,6 +677,26 @@ pub(crate) fn talk_keys(app: &AppHandle) -> (TalkKey, TalkKey) {
     }
 }
 
+/// The Do key that listens: Off unless Do is on, a key was picked, this
+/// platform can use it and neither Show nor Dictate has it. There is no
+/// default key, and an older key always wins a clash.
+pub(crate) fn resolve_do_key(on: bool, chosen: Option<TalkKey>, others: (TalkKey, TalkKey)) -> TalkKey {
+    chosen
+        .filter(|key| on && !key.overlaps(others.0) && !key.overlaps(others.1))
+        .unwrap_or(TalkKey::Off)
+}
+
+/// Every key that listens: show, dictate, do.
+pub(crate) fn listening_keys(app: &AppHandle) -> [TalkKey; 3] {
+    let (show, dictate) = talk_keys(app);
+    let chosen = stored_key(app, DO_KEY_STORE).filter(|key| key_allowed_here(*key, TalkKind::Do).is_ok());
+    [
+        show,
+        dictate,
+        resolve_do_key(crate::act::settings::enabled(app), chosen, (show, dictate)),
+    ]
+}
+
 /// Whether Windows can use `key` to talk: Ctrl, Right Ctrl, Right Shift and
 /// F1 to F20 (Off clears it). Not Alt (letting it go alone opens the
 /// focused app's menu, which would take the paste), not Fn (keyboards
@@ -772,6 +805,10 @@ pub struct TalkSettingsDto {
     key: &'static str,
     /// The dictate key: words only.
     dictate_key: &'static str,
+    /// The Do key, or `off`: also while Do is turned off.
+    do_key: &'static str,
+    /// Do is turned on in Settings, so its key can be picked.
+    do_on: bool,
     /// Pause Apple Music, Spotify or the TV app while a take runs.
     pause_media: bool,
     /// Play a sound when a take starts, ends or is thrown away.
@@ -784,7 +821,7 @@ pub struct TalkSettingsDto {
 
 #[tauri::command]
 pub fn get_talk_settings(app: AppHandle) -> TalkSettingsDto {
-    let (show, dictate) = talk_keys(&app);
+    let [show, dictate, do_key] = listening_keys(&app);
     TalkSettingsDto {
         supported: supported_here(),
         show_supported: supported_here(),
@@ -798,6 +835,8 @@ pub fn get_talk_settings(app: AppHandle) -> TalkSettingsDto {
         },
         key: show.as_str(),
         dictate_key: dictate.as_str(),
+        do_key: do_key.as_str(),
+        do_on: crate::act::settings::enabled(&app),
         pause_media: pause_media(&app),
         sounds: sounds_on(&app),
         fn_usage: fn_usage(),
@@ -811,6 +850,7 @@ pub fn set_talk_settings(
     dictate_key: Option<String>,
     pause_media: Option<bool>,
     sounds: Option<bool>,
+    do_key: Option<String>,
 ) -> Result<(), String> {
     let store = app
         .store(crate::commands::SETTINGS_STORE)
@@ -820,7 +860,7 @@ pub fn set_talk_settings(
         key_allowed_here(parsed, kind)?;
         Ok(parsed)
     };
-    let (show, dictate) = talk_keys(&app);
+    let [show, dictate, doing] = listening_keys(&app);
     let show_next = key.as_deref().map(|v| parse(v, TalkKind::Show)).transpose()?;
     let dictate_next = dictate_key
         .as_deref()
@@ -829,6 +869,14 @@ pub fn set_talk_settings(
     let (show_final, dictate_final) = (show_next.unwrap_or(show), dictate_next.unwrap_or(dictate));
     if show_final.overlaps(dictate_final) {
         return Err(crate::i18n::t("errors.talkKeyInUse"));
+    }
+    let do_next = do_key.as_deref().map(|v| parse(v, TalkKind::Do)).transpose()?;
+    let do_final = do_next.unwrap_or(doing);
+    if do_final.overlaps(show_final) || do_final.overlaps(dictate_final) {
+        return Err(crate::i18n::t("errors.doKeyInUse"));
+    }
+    if let Some(next) = do_next {
+        store.set(DO_KEY_STORE, serde_json::json!(next.as_str()));
     }
     if let Some(next) = show_next {
         store.set(KEY_STORE, serde_json::json!(next.as_str()));
@@ -915,8 +963,8 @@ fn key_allowed_here(key: TalkKey, kind: TalkKind) -> Result<(), String> {
 }
 
 /// Settings → Shortcuts: waits for the next key pressed on its own and saves
-/// it as the show key (`kind` "show" or absent) or the dictate key
-/// ("dictate"). `None` when the capture was cancelled (Esc, a click, 15
+/// it as the show key (`kind` "show" or absent), the dictate key ("dictate")
+/// or the Do key ("do"). `None` when the capture was cancelled (Esc, a click, 15
 /// seconds); `Err` names a key that cannot talk or is the other kind's key.
 #[tauri::command]
 pub async fn capture_talk_key(
@@ -937,8 +985,9 @@ pub async fn capture_talk_key(
         };
         let value = Some(key.as_str().to_string());
         match kind {
-            TalkKind::Show => set_talk_settings(app, value, None, None, None)?,
-            TalkKind::Dictate => set_talk_settings(app, None, value, None, None)?,
+            TalkKind::Show => set_talk_settings(app, value, None, None, None, None)?,
+            TalkKind::Dictate => set_talk_settings(app, None, value, None, None, None)?,
+            TalkKind::Do => set_talk_settings(app, None, None, None, None, value)?,
         }
         Ok(Some(key.as_str()))
     }
@@ -952,8 +1001,9 @@ pub async fn capture_talk_key(
         };
         let value = Some(key.as_str().to_string());
         match kind {
-            TalkKind::Show => set_talk_settings(app, value, None, None, None)?,
-            TalkKind::Dictate => set_talk_settings(app, None, value, None, None)?,
+            TalkKind::Show => set_talk_settings(app, value, None, None, None, None)?,
+            TalkKind::Dictate => set_talk_settings(app, None, value, None, None, None)?,
+            TalkKind::Do => set_talk_settings(app, None, None, None, None, value)?,
         }
         Ok(Some(key.as_str()))
     }
@@ -1202,7 +1252,7 @@ pub(crate) mod tip_triggers {
     /// The key watcher began a take (`try_begin` returned true).
     pub(crate) fn take_started(app: &AppHandle, kind: TalkKind, mode: TalkMode, show_key: TalkKey) {
         let seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-        tips::note_take_kind(kind == TalkKind::Dictate);
+        tips::note_take_kind(kind.voice_only());
         *TAKE.lock() = Some(Take {
             seq,
             kind,
@@ -1216,6 +1266,7 @@ pub(crate) mod tip_triggers {
         match kind {
             TalkKind::Show => seen(app, TipId::TalkIntro),
             TalkKind::Dictate => seen(app, TipId::DictateIntro),
+            TalkKind::Do => {}
         }
         // No card while they talk: the tips for this take come after its
         // paste (`pasted`). The one exception is how to stop hands-free.
@@ -1462,6 +1513,8 @@ pub(crate) mod tip_triggers {
                     tips.push(TipId::TalkHandsFree);
                 }
             }
+            // Nothing is pasted.
+            TalkKind::Do => {}
         }
         if counts.all >= 4 && clipboard_on {
             tips.push(TipId::ClipboardHistory);
@@ -1844,9 +1897,10 @@ pub(crate) fn notify(app: &AppHandle, body: &str) {
         .show();
 }
 
-/// Whether a new take may start: this week's free words (official app), then
-/// the checks every Local take runs.
-async fn take_allowed(app: &AppHandle) -> anyhow::Result<()> {
+/// Whether a new take may start: this week's free words (official app, Show
+/// and Dictate only), then the checks every Local take runs.
+async fn take_allowed(app: &AppHandle, kind: TalkKind) -> anyhow::Result<()> {
+    let _ = kind;
     crate::local::preflight_new_recording(app).await
 }
 
@@ -1864,6 +1918,7 @@ fn warn_ending(app: &AppHandle, kind: TalkKind) {
     let key = match kind {
         TalkKind::Show => "notifications.talkEndingSoon",
         TalkKind::Dictate => "notifications.dictateEndingSoon",
+        TalkKind::Do => "notifications.doEndingSoon",
     };
     notify(app, &crate::i18n::t(key));
 }
@@ -1882,6 +1937,7 @@ fn take_ended(
     let stage = match kind {
         TalkKind::Show => "show",
         TalkKind::Dictate => "dictate",
+        TalkKind::Do => "do",
     };
     let reason = reason.map_or("other", StopReason::as_str);
     let elapsed_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
@@ -2512,6 +2568,8 @@ mod mac {
         *SESSION.lock() = None;
         super::tip_triggers::take_ended();
         crate::dictation::pill::hide(app);
+        // The companion stays when the words started a run.
+        crate::act::overlay::take_ended(app);
         crate::commands::FLARE_SUPPRESSED.store(false, Ordering::SeqCst);
         // Normally already resumed in `finish` once the take stopped; this
         // covers a take that failed to start or returned before that.
@@ -2654,30 +2712,29 @@ mod mac {
 
     fn run(app: AppHandle) {
         let clock = Instant::now();
-        // One tracker per kind of take: [show, dictate].
-        let kinds = [TalkKind::Show, TalkKind::Dictate];
+        // One tracker per kind of take, in `listening_keys`' order.
+        let kinds = [TalkKind::Show, TalkKind::Dictate, TalkKind::Do];
         let mut trackers = kinds.map(TalkTracker::for_kind);
-        let mut keys = [TalkKey::Off, TalkKey::Off];
+        let mut keys = [TalkKey::Off; 3];
         let mut key_read_at: Option<Instant> = None;
-        let mut spaces: [Option<crate::esc_swallow::EscSwallow>; 2] = [None, None];
+        let mut spaces: [Option<crate::esc_swallow::EscSwallow>; 3] = [None, None, None];
         loop {
             // The settings change rarely; read them once a second.
             if key_read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
-                let (show, dictate) = talk_keys(&app);
-                keys = [show, dictate];
+                keys = listening_keys(&app);
                 key_read_at = Some(Instant::now());
             }
             let all_off = keys.iter().all(|k| *k == TalkKey::Off);
             if (all_off || CAPTURING.load(Ordering::SeqCst)) && SESSION.lock().is_none() {
                 trackers = kinds.map(TalkTracker::for_kind);
-                spaces = [None, None];
+                spaces = [None, None, None];
                 std::thread::sleep(POLL_OFF);
                 continue;
             }
             std::thread::sleep(POLL);
 
             let running = session_kind();
-            for i in 0..2 {
+            for i in 0..kinds.len() {
                 let kind = kinds[i];
                 // While a take runs, only its own key acts; the other is
                 // ignored until let go (Control points during a show take).
@@ -2720,7 +2777,11 @@ mod mac {
                         } else {
                             tracing::info!(?mode, ?kind, "talk take starting");
                             super::tip_triggers::take_started(&app, kind, mode, keys[0]);
-                            trackers[1 - i].hold_off();
+                            for (other, tracker) in trackers.iter_mut().enumerate() {
+                                if other != i {
+                                    tracker.hold_off();
+                                }
+                            }
                             break;
                         }
                     }
@@ -2783,7 +2844,7 @@ mod mac {
                             }
                         }
                     }
-                    TalkKind::Dictate => {
+                    TalkKind::Dictate | TalkKind::Do => {
                         // A recording (a person's or an agent's) takes the
                         // microphone's words over; the dictation ends with
                         // nothing pasted rather than fight it.
@@ -2823,6 +2884,14 @@ mod mac {
     }
 
     fn try_begin(app: &AppHandle, kind: TalkKind) -> bool {
+        // Do: a run in progress, or the driver missing. Said now, before the
+        // person talks to nothing.
+        if kind == TalkKind::Do {
+            if let Err(message) = crate::act::ready_to_listen(app) {
+                notify(app, &message);
+                return false;
+            }
+        }
         {
             let mut guard = SESSION.lock();
             if guard.is_some() {
@@ -2842,7 +2911,7 @@ mod mac {
             };
             // Dictation is started by holding Control, which would otherwise
             // paint Flare over the screen for the whole take.
-            crate::commands::FLARE_SUPPRESSED.store(kind == TalkKind::Dictate, Ordering::SeqCst);
+            crate::commands::FLARE_SUPPRESSED.store(kind.voice_only(), Ordering::SeqCst);
             let target = crate::clipboard_history::frontmost_target();
             // The window it started in, so the paste returns there even
             // after the user clicked elsewhere to show something.
@@ -2876,11 +2945,14 @@ mod mac {
             // moment the user expects to see it listening.
             crate::dictation::pill::show(app);
         }
+        if kind == TalkKind::Do {
+            crate::act::overlay::listening(app);
+        }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let started = match kind {
                 TalkKind::Show => begin(&app).await.map(|(id, dir)| Started::Show(id, dir)),
-                TalkKind::Dictate => begin_dictation(&app).await.map(Started::Dictate),
+                TalkKind::Dictate | TalkKind::Do => begin_dictation(&app, kind).await.map(Started::Dictate),
             };
             match started {
                 Ok(started) => {
@@ -2906,6 +2978,7 @@ mod mac {
                     let key = match kind {
                         TalkKind::Show => "notifications.talkStartFailed",
                         TalkKind::Dictate => "notifications.dictateStartFailed",
+                        TalkKind::Do => "notifications.doStartFailed",
                     };
                     notify(&app, &start_failure(key, &err));
                 }
@@ -2951,7 +3024,7 @@ mod mac {
         if !crate::local::recordings_transcribed_elsewhere(app) {
             prewarm_model(app);
         }
-        take_allowed(app).await?;
+        take_allowed(app, TalkKind::Show).await?;
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let mut audio = settings.audio;
         // Your voice is the point; the computer's own audio would only
@@ -3001,16 +3074,17 @@ mod mac {
     /// at once (`request_end`); live recognition waits for the checks
     /// (`install` calls `recognize`). Returns the language Apple Speech
     /// transcribes in (for the English-only filler pass).
-    async fn begin_dictation(app: &AppHandle) -> anyhow::Result<Option<String>> {
+    async fn begin_dictation(app: &AppHandle, kind: TalkKind) -> anyhow::Result<Option<String>> {
         prewarm_model(app);
         let check_app = app.clone();
         let checks = tauri::async_runtime::spawn(async move {
-            take_allowed(&check_app).await
+            take_allowed(&check_app, kind).await
         });
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let device = settings.audio.mic_device_id;
         // Clipy cloud streams while the key is held (`cloud_stream`).
-        let stream = crate::cloud_stream::start(app);
+        // Never for a task: it is transcribed on this computer only.
+        let stream = if kind == TalkKind::Do { None } else { crate::cloud_stream::start(app) };
         // The sound-alike word list loads while the user talks, not at the paste.
         std::thread::spawn(crate::transcription_dictionary::rules::warm_sound_alike);
         // A downloaded model transcribes at each pause while the key is held,
@@ -3122,7 +3196,7 @@ mod mac {
             Dictate(crate::dictation::Capture, Option<String>),
         }
         let ended;
-        let (ending, target, released_in, started, end_sound) = {
+        let (kind, ending, target, released_in, started, end_sound) = {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
                 return;
@@ -3148,13 +3222,14 @@ mod mac {
                     .clone()
                     .zip(session.dir.clone())
                     .map(|(id, dir)| Ending::Show(id, dir)),
-                TalkKind::Dictate => session
+                TalkKind::Dictate | TalkKind::Do => session
                     .capture
                     .take()
                     .map(|capture| Ending::Dictate(capture, session.language.clone())),
             };
             match ending {
                 Some(ending) => (
+                    session.kind,
                     ending,
                     session.target,
                     session.released_in.unwrap_or(frontmost),
@@ -3197,7 +3272,7 @@ mod mac {
                     .await
                 }
                 Ending::Dictate(capture, language) => {
-                    finish_dictation(&app, how, capture, language, target, released_in, started, stop_cue)
+                    finish_dictation(&app, kind, how, capture, language, target, released_in, started, stop_cue)
                         .await
                 }
             }
@@ -3265,8 +3340,10 @@ mod mac {
     /// microphone, finish Apple's live words and, when a downloaded model is
     /// chosen, transcribe the audio in memory with it at the same time, then
     /// clean the words and paste them. Nothing touches disk.
+    #[allow(clippy::too_many_arguments)]
     async fn finish_dictation(
         app: &AppHandle,
+        kind: TalkKind,
         how: End,
         mut capture: crate::dictation::Capture,
         apple_language: Option<String>,
@@ -3282,12 +3359,23 @@ mod mac {
             let _ = tauri::async_runtime::spawn_blocking(move || capture.abort()).await;
             crate::media_pause::resume_after_take();
             if how == End::Interrupted {
-                notify(app, &crate::i18n::t("notifications.dictateInterrupted"));
+                notify(
+                    app,
+                    &crate::i18n::t(if kind == TalkKind::Do {
+                        "notifications.doInterrupted"
+                    } else {
+                        "notifications.dictateInterrupted"
+                    }),
+                );
             }
             return;
         }
         let released = Instant::now();
-        crate::dictation::pill::working(app);
+        if kind == TalkKind::Do {
+            crate::act::overlay::heard(app);
+        } else {
+            crate::dictation::pill::working(app);
+        }
         if let Some(sound) = stop_cue {
             capture.release();
             wait_until_closed(|| capture.mic_stopped(), STOP_CUE_WAIT).await;
@@ -3303,7 +3391,12 @@ mod mac {
 
         // A provider with the user's key, which does not stream, sends the
         // whole dictation now.
-        let cloud = if stream.is_none() { CloudDictation::start(app, &pcm) } else { None };
+        // Never for a task: it is transcribed on this computer only.
+        let cloud = if stream.is_none() && kind != TalkKind::Do {
+            CloudDictation::start(app, &pcm)
+        } else {
+            None
+        };
         // Kept for the batch request if the stream fails.
         let batch_pcm = stream.is_some().then(|| pcm.clone());
         let live = tauri::async_runtime::spawn_blocking(crate::local::live_stt::finish_dictation);
@@ -3404,7 +3497,7 @@ mod mac {
         // The chosen dictation style (Formal, Casual...) rewrites the words
         // through Clipy; Default and any failure keep them as heard.
         let outcome = match outcome {
-            Outcome::Paste(words) => {
+            Outcome::Paste(words) if kind != TalkKind::Do => {
                 Outcome::Paste(crate::dictation_style::apply(app, words, picked.language.as_deref()).await)
             }
             other => other,
@@ -3419,6 +3512,14 @@ mod mac {
             "dictation finished"
         );
         crate::dictation::pill::hide(app);
+        if kind == TalkKind::Do {
+            match outcome {
+                Outcome::Paste(words) => crate::act::run_spoken(app, words),
+                Outcome::NothingHeard => notify(app, &crate::i18n::t("notifications.doNoWords")),
+                Outcome::Failed => notify(app, &crate::i18n::t("notifications.doFailed")),
+            }
+            return;
+        }
         match outcome {
             Outcome::Paste(words) => {
                 deliver(
@@ -3459,7 +3560,7 @@ mod mac {
                 app,
                 &crate::i18n::t(match kind {
                     TalkKind::Show => "notifications.talkNoWords",
-                    TalkKind::Dictate => "notifications.dictateNoWords",
+                    TalkKind::Dictate | TalkKind::Do => "notifications.dictateNoWords",
                 }),
             );
             return;
@@ -3601,6 +3702,8 @@ mod win {
         *SESSION.lock() = None;
         super::tip_triggers::take_ended();
         crate::dictation::pill::hide(app);
+        // The companion stays when the words started a run.
+        crate::act::overlay::take_ended(app);
         crate::commands::FLARE_SUPPRESSED.store(false, Ordering::SeqCst);
     }
 
@@ -3680,22 +3783,21 @@ mod win {
 
     fn run(app: AppHandle) {
         let clock = Instant::now();
-        // One tracker per kind of take: [show, dictate].
-        let kinds = [TalkKind::Show, TalkKind::Dictate];
+        // One tracker per kind of take, in `listening_keys`' order.
+        let kinds = [TalkKind::Show, TalkKind::Dictate, TalkKind::Do];
         let mut trackers = kinds.map(TalkTracker::for_kind);
-        let mut keys = [TalkKey::Off, TalkKey::Off];
+        let mut keys = [TalkKey::Off; 3];
         let mut key_read_at: Option<Instant> = None;
-        let mut spaces: [Option<crate::esc_swallow::EscSwallow>; 2] = [None, None];
+        let mut spaces: [Option<crate::esc_swallow::EscSwallow>; 3] = [None, None, None];
         loop {
             if key_read_at.is_none_or(|at| at.elapsed() >= Duration::from_secs(1)) {
-                let (show, dictate) = talk_keys(&app);
-                keys = [show, dictate];
+                keys = listening_keys(&app);
                 key_read_at = Some(Instant::now());
             }
             let all_off = keys.iter().all(|k| *k == TalkKey::Off);
             if (all_off || CAPTURING.load(Ordering::SeqCst)) && !session_active() {
                 trackers = kinds.map(TalkTracker::for_kind);
-                spaces = [None, None];
+                spaces = [None, None, None];
                 std::thread::sleep(POLL_OFF);
                 continue;
             }
@@ -3707,11 +3809,11 @@ mod win {
                 for tracker in &mut trackers {
                     tracker.hold_off();
                 }
-                spaces = [None, None];
+                spaces = [None, None, None];
                 continue;
             }
             let running = session_kind();
-            for i in 0..2 {
+            for i in 0..kinds.len() {
                 let kind = kinds[i];
                 // While a take runs, only its own key acts; the other is
                 // ignored until let go (Ctrl pointing during a show take).
@@ -3747,7 +3849,11 @@ mod win {
                         if try_begin(&app, kind) {
                             tracing::info!(?mode, ?kind, "talk take starting");
                             super::tip_triggers::take_started(&app, kind, mode, keys[0]);
-                            trackers[1 - i].hold_off();
+                            for (other, tracker) in trackers.iter_mut().enumerate() {
+                                if other != i {
+                                    tracker.hold_off();
+                                }
+                            }
                             break;
                         }
                         trackers[i].clear_active();
@@ -3817,7 +3923,7 @@ mod win {
                             }
                         }
                     }
-                    TalkKind::Dictate => {
+                    TalkKind::Dictate | TalkKind::Do => {
                         if app.state::<RecordingController>().dto().phase != RecordingPhase::Idle {
                             interrupted = true;
                         } else {
@@ -3854,6 +3960,14 @@ mod win {
     }
 
     fn try_begin(app: &AppHandle, kind: TalkKind) -> bool {
+        // Do: a run in progress, or the driver missing. Said now, before the
+        // person talks to nothing.
+        if kind == TalkKind::Do {
+            if let Err(message) = crate::act::ready_to_listen(app) {
+                notify(app, &message);
+                return false;
+            }
+        }
         // Windows and Linux have no built-in engine for dictation: without a
         // downloaded model only a ready cloud choice (Clipy signed in, or a
         // key; a key only on Linux) can turn the audio into words. Show does not need one (Clipy transcribes the
@@ -3861,6 +3975,11 @@ mod win {
         let model = dictate_model(app);
         if kind == TalkKind::Dictate && model.is_none() && !crate::local::cloud_dictation_ready(app) {
             notify(app, &needs_model_message());
+            return false;
+        }
+        // A task is only ever transcribed on this computer.
+        if kind == TalkKind::Do && model.is_none() {
+            notify(app, &crate::i18n::t("notifications.doNeedsModel"));
             return false;
         }
         {
@@ -3881,7 +4000,7 @@ mod win {
                 return false;
             };
             // A Ctrl dictate key would otherwise paint Flare.
-            crate::commands::FLARE_SUPPRESSED.store(kind == TalkKind::Dictate, Ordering::SeqCst);
+            crate::commands::FLARE_SUPPRESSED.store(kind.voice_only(), Ordering::SeqCst);
             let target = crate::clipboard_history::frontmost_target();
             // The window it started in, so the paste returns there even
             // after the user clicked elsewhere to show something.
@@ -3910,11 +4029,14 @@ mod win {
         if kind == TalkKind::Dictate {
             crate::dictation::pill::show(app);
         }
+        if kind == TalkKind::Do {
+            crate::act::overlay::listening(app);
+        }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let started = match kind {
                 TalkKind::Show => begin_show(&app).await.map(Some),
-                TalkKind::Dictate => begin_dictation(&app).await.map(|()| None),
+                TalkKind::Dictate | TalkKind::Do => begin_dictation(&app, kind).await.map(|()| None),
             };
             match started {
                 Ok(show) => {
@@ -3948,6 +4070,7 @@ mod win {
                     let key = match kind {
                         TalkKind::Show => "notifications.talkStartFailed",
                         TalkKind::Dictate => "notifications.dictateStartFailed",
+                        TalkKind::Do => "notifications.doStartFailed",
                     };
                     notify(&app, &start_failure(key, &err));
                 }
@@ -3962,7 +4085,7 @@ mod win {
         if !crate::local::recordings_transcribed_elsewhere(app) {
             prewarm_model(app);
         }
-        take_allowed(app).await?;
+        take_allowed(app, TalkKind::Show).await?;
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let mut audio = settings.audio;
         audio.include_mic = true;
@@ -4028,15 +4151,16 @@ mod win {
     /// The model on this PC is then only the fallback: nothing transcribes
     /// during the hold, and a low-end PC (`transcription_models::pc`) does
     /// not even load it unless the stream fails.
-    async fn begin_dictation(app: &AppHandle) -> anyhow::Result<()> {
-        let stream = crate::cloud_stream::start(app);
+    async fn begin_dictation(app: &AppHandle, kind: TalkKind) -> anyhow::Result<()> {
+        // Never for a task: it is transcribed on this computer only.
+        let stream = if kind == TalkKind::Do { None } else { crate::cloud_stream::start(app) };
         let streaming = stream.is_some();
         if !streaming || !crate::transcription_models::pc::low_end() {
             prewarm_model(app);
         }
         let check_app = app.clone();
         let checks = tauri::async_runtime::spawn(async move {
-            take_allowed(&check_app).await
+            take_allowed(&check_app, kind).await
         });
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let device = settings.audio.mic_device_id;
@@ -4117,7 +4241,7 @@ mod win {
             Dictate(crate::dictation::Capture),
         }
         let ended;
-        let (ending, model, target, released_in, started, end_sound) = {
+        let (kind, ending, model, target, released_in, started, end_sound) = {
             let mut guard = SESSION.lock();
             let Some(session) = guard.as_mut() else {
                 return;
@@ -4143,10 +4267,11 @@ mod win {
                     .clone()
                     .zip(session.dir.clone())
                     .map(|(id, dir)| Ending::Show(id, dir)),
-                TalkKind::Dictate => session.capture.take().map(Ending::Dictate),
+                TalkKind::Dictate | TalkKind::Do => session.capture.take().map(Ending::Dictate),
             };
             match ending {
                 Some(ending) => (
+                    session.kind,
                     ending,
                     session.model,
                     session.target,
@@ -4181,7 +4306,7 @@ mod win {
                         .await
                 }
                 Ending::Dictate(capture) => {
-                    finish_dictation(&app, how, capture, model, target, released_in, started, stop_cue).await
+                    finish_dictation(&app, kind, how, capture, model, target, released_in, started, stop_cue).await
                 }
             }
             clear_session(&app);
@@ -4270,8 +4395,10 @@ mod win {
     /// cloud stream's words, or transcribe the audio in memory with the
     /// downloaded model, clean the words and paste them. Nothing touches
     /// disk.
+    #[allow(clippy::too_many_arguments)]
     async fn finish_dictation(
         app: &AppHandle,
+        kind: TalkKind,
         how: End,
         capture: crate::dictation::Capture,
         model: Option<crate::transcription_models::ChosenModel>,
@@ -4286,12 +4413,23 @@ mod win {
             crate::dictation::pill::hide(app);
             let _ = tauri::async_runtime::spawn_blocking(move || capture.abort()).await;
             if how == End::Interrupted {
-                notify(app, &crate::i18n::t("notifications.dictateInterrupted"));
+                notify(
+                    app,
+                    &crate::i18n::t(if kind == TalkKind::Do {
+                        "notifications.doInterrupted"
+                    } else {
+                        "notifications.dictateInterrupted"
+                    }),
+                );
             }
             return;
         }
         let released = Instant::now();
-        crate::dictation::pill::working(app);
+        if kind == TalkKind::Do {
+            crate::act::overlay::heard(app);
+        } else {
+            crate::dictation::pill::working(app);
+        }
         if let Some(sound) = stop_cue {
             capture.release();
             wait_until_closed(|| capture.mic_stopped(), STOP_CUE_WAIT).await;
@@ -4307,7 +4445,12 @@ mod win {
         let audio_ms = pcm.len() as u64 * 1000 / u64::from(crate::dictation::PCM_RATE);
         // A provider with the user's key, which does not stream, sends the
         // whole dictation now.
-        let cloud = if stream.is_none() { CloudDictation::start(app, &pcm) } else { None };
+        // Never for a task: it is transcribed on this computer only.
+        let cloud = if stream.is_none() && kind != TalkKind::Do {
+            CloudDictation::start(app, &pcm)
+        } else {
+            None
+        };
         // The model chosen when the key went down, if it is still installed.
         let model = model
             .filter(|_| !pcm.is_empty())
@@ -4389,7 +4532,7 @@ mod win {
         // The chosen dictation style (Formal, Casual...) rewrites the words
         // through Clipy; Default and any failure keep them as heard.
         let outcome = match outcome {
-            Outcome::Paste(words) => {
+            Outcome::Paste(words) if kind != TalkKind::Do => {
                 Outcome::Paste(crate::dictation_style::apply(app, words, picked.language.as_deref()).await)
             }
             other => other,
@@ -4404,6 +4547,14 @@ mod win {
             "dictation finished"
         );
         crate::dictation::pill::hide(app);
+        if kind == TalkKind::Do {
+            match outcome {
+                Outcome::Paste(words) => crate::act::run_spoken(app, words),
+                Outcome::NothingHeard => notify(app, &crate::i18n::t("notifications.doNoWords")),
+                Outcome::Failed => notify(app, &crate::i18n::t("notifications.doFailed")),
+            }
+            return;
+        }
         match outcome {
             Outcome::Paste(words) => {
                 if let Some(text) = compose_paste(TalkKind::Dictate, Some(words.as_str()), Path::new("")) {
@@ -4438,6 +4589,17 @@ mod tests {
             .iter()
             .filter_map(|&(down, at)| tracker.update(keys(down), at))
             .collect()
+    }
+
+    #[test]
+    fn the_do_key_is_off_until_picked_and_yields_to_show_and_dictate() {
+        let others = (TalkKey::Option, TalkKey::Fn);
+        assert_eq!(resolve_do_key(true, None, others), TalkKey::Off, "no default key");
+        assert_eq!(resolve_do_key(false, Some(TalkKey::Control), others), TalkKey::Off, "Do is off");
+        assert_eq!(resolve_do_key(true, Some(TalkKey::Control), others), TalkKey::Control);
+        assert_eq!(resolve_do_key(true, Some(TalkKey::Fn), others), TalkKey::Off);
+        // Option holds Right Option too.
+        assert_eq!(resolve_do_key(true, Some(TalkKey::RightOption), others), TalkKey::Off);
     }
 
     #[test]

@@ -3,6 +3,7 @@ import { useTranslations } from "use-intl";
 
 export type IconName =
   | "monitor"
+  | "cursor"
   | "cloudUpload"
   | "laptop"
   | "window"
@@ -65,6 +66,8 @@ export function Icon({ name, size = 20, className }: { name: IconName; size?: nu
   switch (name) {
     case "monitor":
       return <svg {...shared}><rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8" /><path d="M12 16v4" /></svg>;
+    case "cursor":
+      return <svg {...shared}><path d="M5 4l5.6 15 2.3-6.1L19 10.6z" /><path d="m13.6 13.6 5 5" /></svg>;
     case "cloudUpload":
       return <svg {...shared}><path d="M7 18h10.5a4 4 0 0 0 .4-8A6 6 0 0 0 6.3 9.2 4.5 4.5 0 0 0 7 18z" /><path d="M12 15.5v-5" /><path d="m9.8 12.6 2.2-2.2 2.2 2.2" /></svg>;
     case "laptop":
@@ -318,6 +321,11 @@ export function SettingRow({
       {children && <div className="mt-3">{children}</div>}
     </div>
   );
+}
+
+/** A small label beside a name: "Beta", "Recommended". */
+export function Badge({ children }: { children: ReactNode }) {
+  return <span className="shrink-0 rounded-full bg-spark-50 px-2 py-0.5 text-[11px] font-bold text-[#9A6400]">{children}</span>;
 }
 
 export function SectionTitle({ children }: { children: ReactNode }) {

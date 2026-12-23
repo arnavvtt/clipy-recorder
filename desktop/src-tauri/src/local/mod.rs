@@ -20,6 +20,7 @@ pub(crate) mod model_ahead;
 /// transcription model.
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos", test))]
 #[cfg_attr(all(target_os = "macos", not(test)), allow(dead_code))]
+pub(crate) mod act_run;
 mod media;
 /// Local edition settings and keys, the commands of `settings-api.ts`. The
 /// official app reads them too, for "Your own key" transcription (`own_key`).
@@ -952,7 +953,7 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, dir: PathBuf, new_take: bool) -> Re
     // take: signed in, every take but a Show take goes to Clipy
     // (`own_key::chosen_for_take`).
     #[cfg(target_os = "macos")]
-    if !own_key::take_transcribed_elsewhere(app, talk) {
+    if !act_run::is_one(&dir) && !own_key::take_transcribed_elsewhere(app, talk) {
         if let Err(error) = live_stt::begin() {
             tracing::warn!("live transcription unavailable, using the recording file: {error:#}");
         }
@@ -1396,6 +1397,10 @@ fn process<R: Runtime>(
             "Clipy can't reach this recording's folder, {}. Connect its drive and try again.",
             dir.display()
         );
+    }
+    // A run of Do or Guide: its steps are the moments, and nothing is sent.
+    if act_run::is_one(dir) {
+        return act_run::process(app, dir, cancel);
     }
     std::fs::create_dir_all(dir.join("audio"))?;
     std::fs::create_dir_all(dir.join("frames"))?;
@@ -3200,6 +3205,9 @@ pub(crate) fn record_notes_recipient(
 /// fixed; the local edition's comes from what this recording actually sent
 /// (`disclosure.json`).
 fn evidence_boundary(dir: &Path) -> String {
+    if let Some(statement) = act_run::boundary(dir) {
+        return statement;
+    }
     edition::read_disclosure(dir).evidence_boundary(DEVICE)
 }
 

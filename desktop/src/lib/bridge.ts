@@ -1542,7 +1542,7 @@ export type TalkKey =
   | "right_shift"
   | `f${number}`;
 /** Show pastes words and the recording; dictate pastes words only. */
-export type TalkKind = "show" | "dictate";
+export type TalkKind = "show" | "dictate" | "do";
 /** What macOS does on a Fn press; anything but "nothing" opens over a Fn take. */
 export type FnUsage = "nothing" | "input_source" | "emoji" | "dictation";
 
@@ -1559,6 +1559,10 @@ export interface TalkSettingsDto {
   key: TalkKey;
   /** The dictate key: words only. */
   dictateKey: TalkKey;
+  /** The Do key: say a task and Clipy does it. No default. */
+  doKey: TalkKey;
+  /** Do is turned on (Settings, Do), so its key can be set. */
+  doOn: boolean;
   /** Pause Apple Music, Spotify or the TV app while a take runs. Off by default. */
   pauseMedia: boolean;
   /** Play a sound when a take starts, ends or is thrown away. On by default. */
@@ -1587,6 +1591,7 @@ export function getTalkAllowance(): Promise<TalkAllowanceDto | null> {
 export function setTalkSettings(change: {
   key?: TalkKey;
   dictateKey?: TalkKey;
+  doKey?: TalkKey;
   pauseMedia?: boolean;
   sounds?: boolean;
 }): Promise<void> {
@@ -1595,6 +1600,7 @@ export function setTalkSettings(change: {
     dictateKey: change.dictateKey ?? null,
     pauseMedia: change.pauseMedia ?? null,
     sounds: change.sounds ?? null,
+    doKey: change.doKey ?? null,
   });
 }
 
@@ -2621,6 +2627,193 @@ export function onDictationPillLevel(handler: (level: number) => void): Promise<
   return listenIfAvailable<number>("dictation-pill-level", (event) =>
     handler(Number(event.payload) || 0),
   );
+}
+
+// ─── Do and Guide ───────────────────────────────────────────────────────────
+//
+// Clipy carries out a task in the person's apps, or shows where to click
+// (`act.rs`). The windows only show state and send answers: whether an answer
+// counts is decided in Rust.
+
+export type ActMode = "preview" | "background" | "drive" | "guide";
+export type ActBrain = "claude" | "codex" | "provider" | "local";
+export type ActLocalApp = "ollama" | "lmStudio";
+
+export interface ActDestination {
+  kind: "claudePlan" | "codexPlan" | "provider" | "thisComputer";
+  name: string;
+  host: string;
+  pictures: boolean;
+}
+
+export interface ActSettingsDto {
+  supported: boolean;
+  enabled: boolean;
+  mode: ActMode;
+  driveAllowed: boolean;
+  brain: ActBrain;
+  pictures: boolean;
+  record: boolean;
+  localApp: ActLocalApp;
+  localModel: string;
+  driver: { ready: boolean; version: string; supported: boolean };
+  /** Where a task's data would go; null while the choice is not complete. */
+  destination: ActDestination | null;
+  problem: string | null;
+  agreed: boolean;
+}
+
+export type ActSettingsChange = Partial<
+  Pick<
+    ActSettingsDto,
+    "enabled" | "mode" | "driveAllowed" | "brain" | "pictures" | "record" | "localApp" | "localModel"
+  >
+>;
+
+export type ActInstallProgress =
+  | { stage: "downloading"; received: number; total: number | null }
+  | { stage: "checking" }
+  | { stage: "unpacking" }
+  | { stage: "done" };
+
+export function getActSettings(): Promise<ActSettingsDto> {
+  return invoke<ActSettingsDto>("get_act_settings");
+}
+
+export function setActSettings(change: ActSettingsChange): Promise<ActSettingsDto> {
+  return invoke<ActSettingsDto>("set_act_settings", { change });
+}
+
+/** Agrees to exactly the destination that was shown. */
+export function agreeAct(destination: ActDestination): Promise<ActSettingsDto> {
+  return invoke<ActSettingsDto>("agree_act", { destination });
+}
+
+export function installActDriver(): Promise<ActSettingsDto> {
+  return invoke<ActSettingsDto>("install_act_driver");
+}
+
+export function onActSettingsChanged(handler: () => void): Promise<UnlistenFn> {
+  return listenIfAvailable("act-settings-changed", () => handler());
+}
+
+export function onActInstallProgress(handler: (progress: ActInstallProgress) => void): Promise<UnlistenFn> {
+  return listenIfAvailable<ActInstallProgress>("act-driver-progress", (event) => handler(event.payload));
+}
+
+export type ActStepStatus = "running" | "done" | "failed" | "refused" | "declined" | "planned" | "waiting";
+
+export type ActCard =
+  | {
+      kind: "confirm";
+      id: string;
+      risk: string;
+      what: string;
+      why: string;
+      place: string | null;
+      expiresAtMs: number;
+      totalMs: number;
+    }
+  | { kind: "paused"; byPerson: boolean }
+  | { kind: "step"; n: number; text: string }
+  | {
+      kind: "ended";
+      how: "done" | "question" | "limit" | "stopped" | "failed";
+      summary: string;
+      steps: Array<{ n: number; label: string; status: ActStepStatus }>;
+      recording: boolean;
+      guide: boolean;
+    };
+
+export interface ActUi {
+  phase: "listening" | "hearing" | "thinking" | "working" | "paused" | "done" | "failed" | "stopped";
+  mode: ActMode | null;
+  task: string;
+  line: string;
+  recording: "window" | "display" | null;
+  card: ActCard | null;
+}
+
+export interface ActBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export type ActShape =
+  | { kind: "point"; x: number; y: number; bounds?: ActBounds | null; label?: string | null }
+  | { kind: "circle"; x: number; y: number; r: number; label?: string | null }
+  | { kind: "arrow"; x1: number; y1: number; x2: number; y2: number; label?: string | null }
+  | { kind: "highlight"; x: number; y: number; w: number; h: number; label?: string | null }
+  | { kind: "clear" };
+
+/** In the marks window's own pixels. */
+export interface ActMarks {
+  target: ActBounds | null;
+  shapes: ActShape[];
+}
+
+export function getActUi(): Promise<ActUi | null> {
+  return invoke<ActUi | null>("act_ui_state");
+}
+
+export function onActUi(handler: (ui: ActUi | null) => void): Promise<UnlistenFn> {
+  return listenIfAvailable<ActUi | null>("act-ui", (event) => handler(event.payload));
+}
+
+export function onActLevel(handler: (level: number) => void): Promise<UnlistenFn> {
+  return listenIfAvailable<number>("act-level", (event) => handler(Number(event.payload) || 0));
+}
+
+export function getActMarks(): Promise<ActMarks> {
+  return invoke<ActMarks>("act_marks_state");
+}
+
+export function onActMarks(handler: (marks: ActMarks) => void): Promise<UnlistenFn> {
+  return listenIfAvailable<ActMarks>("act-marks", (event) => handler(event.payload));
+}
+
+export function actCardHeight(height: number): Promise<void> {
+  return invoke<void>("act_card_height", { height });
+}
+
+export function actAnswer(id: string, allow: boolean): Promise<void> {
+  return invoke<void>("act_answer", { id, allow });
+}
+
+export function actContinue(): Promise<void> {
+  return invoke<void>("act_continue");
+}
+
+export function actStop(): Promise<void> {
+  return invoke<void>("act_stop");
+}
+
+export function actDismiss(): Promise<void> {
+  return invoke<void>("act_dismiss");
+}
+
+/** Opens the finished task in the Local viewer, or in the library, where
+ *  Generate writes a how-to guide from it. */
+export function actOpenRun(guide: boolean): Promise<void> {
+  return invoke<void>("act_open_run", { guide });
+}
+
+export function actCloseBox(): Promise<void> {
+  return invoke<void>("act_close_box");
+}
+
+export function actRunTyped(task: string): Promise<void> {
+  return invoke<void>("act_run_typed", { task });
+}
+
+export function actOpenSettings(): Promise<void> {
+  return invoke<void>("act_open_settings");
+}
+
+export function onActBoxOpened(handler: () => void): Promise<UnlistenFn> {
+  return listenIfAvailable("act-box-opened", () => handler());
 }
 
 // ─── Full Settings window ────────────────────────────────────────────────────

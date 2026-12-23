@@ -15,6 +15,7 @@ compile_error!(
     "Enable the `local` feature: `cargo build --features local` builds Clipy Local."
 );
 
+mod act;
 mod api_error;
 mod app_menu;
 // Local edition: small stand-ins in `edition_local/` that expose only what
@@ -43,6 +44,8 @@ mod learned_toast;
 mod tips;
 mod fresh_reset;
 mod onboarding;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod web_accessibility;
 mod whats_new;
 // The full Settings window, beside the popover's Settings sheet.
 mod settings_window;
@@ -515,6 +518,21 @@ pub fn run() {
             clipboard_history::get_clipboard_history_enabled,
             talk::get_talk_settings,
             talk::set_talk_settings,
+            act::get_act_settings,
+            act::set_act_settings,
+            act::agree_act,
+            act::install_act_driver,
+            act::act_ui_state,
+            act::act_marks_state,
+            act::act_card_height,
+            act::act_answer,
+            act::act_continue,
+            act::act_stop,
+            act::act_dismiss,
+            act::act_open_run,
+            act::act_close_box,
+            act::act_run_typed,
+            act::act_open_settings,
             talk::capture_talk_key,
             talk::cancel_talk_key_capture,
             dictation::dictation_pill_state,

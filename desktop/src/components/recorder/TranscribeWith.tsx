@@ -12,7 +12,7 @@ import {
 import { TRANSCRIPTION_PROVIDERS, transcriptionProvider } from "../../edition-local/transcriptionProviders";
 import { getClipyTranscription, setClipyTranscription, type ClipyTranscriptionDto } from "../../lib/bridge";
 import { deviceName, hasAppleSpeech } from "../../lib/platform";
-import { Icon, InlineSelect, SectionTitle, type IconName } from "./ui";
+import { Badge, Icon, InlineSelect, SectionTitle, type IconName } from "./ui";
 
 /** Where speech becomes text for Dictate and Show. Signed in, recordings always use Clipy cloud. */
 export type Where = "device" | "clipy" | "key";
@@ -254,9 +254,7 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
               <span className="flex flex-wrap items-center gap-1.5 text-[15px] font-bold text-ink-text">
                 {tile.title}
                 {tile.badges?.map((badge) => (
-                  <span key={badge} className="rounded-full bg-spark-50 px-2 py-0.5 text-[10px] font-bold text-[#9A6400]">
-                    {badge}
-                  </span>
+                  <Badge key={badge}>{badge}</Badge>
                 ))}
                 {tile.cautions?.map((caution) => (
                   <span key={caution} className="rounded-full bg-row px-2 py-0.5 text-[10px] font-bold text-ink-secondary">
