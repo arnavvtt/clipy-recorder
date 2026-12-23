@@ -159,11 +159,11 @@
       "micStoppedWindows": "マイクの入力が検出されません。マイクからの音声が止まりました。接続されていることを確認するか、別の入力を選んでください。",
       "micStartFailedLinux": "Clipy がマイクを開始できなかったため、この録画にはマイクの音声がありません。マイクが接続され、サウンド設定でミュートになっていないことを確認するか、別のマイクを選んでください。",
       "micSilentLinux": "マイクの入力が検出されません。サウンド設定でマイクがミュートになっていないことを確認するか、別の入力を選んでください。",
-      "talkKeyUnsupported": "キーを1つだけ使ってください: Option、右 Option、Control、Fn、右 Shift、または F1 から F20。文字キーは押している間に入力されてしまい、Command を押していると Control でハイライトできません。",
+      "talkKeyUnsupported": "そのキーは単独では使えません。Fn、Option、右 Option、Control、右 Shift、F1 から F20 のどれか、または Control+D のような組み合わせを押してください。ノートパソコンでは Fn を押しながら F1 から F12 を押します。",
       "dictationMicUnavailable": "マイクを開けませんでした。Clipy の録画設定で選んだマイクと、システム設定のプライバシーとセキュリティにあるマイクへのアクセスを確認してください。",
       "talkKeyInUse": "そのキーはもう一方の録り方で使われています(Option には右 Option も含まれます)。別のキーを選ぶか、先にそちらで解除してください。",
       "dictationMicUnavailableWindows": "マイクを開けませんでした。Clipy の録画設定で選んだマイクと、Windows の設定のプライバシーとセキュリティ、マイクでアクセスがオンになっているかを確認してください。",
-      "talkKeyUnsupportedWindows": "キーを1つだけ使ってください: Ctrl、右 Ctrl、右 Shift、または F1 から F20。文字キーは押している間に入力されてしまい、Alt は離すとアプリのメニューが開き、Windows キーは Win+H などの Windows のショートカットに使われます。",
+      "talkKeyUnsupportedWindows": "そのキーは単独では使えません。Ctrl、右 Ctrl、右 Shift、F1 から F20 のどれか、または Ctrl+Alt+D のような組み合わせを押してください。Alt だけではアプリのメニューが開き、Windows キーは Windows が使います。",
       "waylandNoPortalLinux": "Clipy はデスクトップの画面共有ポータルを通じて Wayland を録画しますが、このセッションにはポータルがありません。xdg-desktop-portal とお使いのデスクトップ用のバックエンド（xdg-desktop-portal-gnome、-kde、-wlr、または -hyprland）をインストールしてログインし直すか、ログイン画面で「X11」または「Xorg」セッションを選んでください。",
       "x11NoDisplayLinux": "Clipy が X11 ディスプレイに接続できなかったため、画面を録画できません。デスクトップ セッションから Clipy を起動して（DISPLAY が設定されている必要があります）、もう一度お試しください。",
       "waylandPickWindowLinux": "Wayland では、ウィンドウはシステムのダイアログで選びます。「システムのダイアログで選択」を選んでから、そこでウィンドウを選んでください。",
@@ -182,7 +182,7 @@
       "noGraphicalSessionLinux": "グラフィカル セッションが見つかりません（WAYLAND_DISPLAY も DISPLAY も設定されていません）。デスクトップ セッション内から Clipy を起動してください。",
       "cameraPermissionLinux": "Clipy がカメラを開けません。お使いのユーザーがビデオ デバイスを使用できること（ほとんどのシステムでは「video」グループ）を確認してから、もう一度お試しください。",
       "cameraBusyLinux": "カメラは別のアプリで使用中です。そのアプリでカメラを閉じてから、もう一度お試しください。",
-      "talkKeyUnsupportedLinux": "キーを1つだけ使ってください: Ctrl、右 Ctrl、右 Shift、または F1 から F20。文字キーは押している間に入力されてしまい、Alt は離すとアプリのメニューが開き、Super キーはデスクトップのショートカットに使われます。",
+      "talkKeyUnsupportedLinux": "そのキーは単独では使えません。Ctrl、右 Ctrl、右 Shift、F1 から F20 のどれか、または Ctrl+Alt+D のような組み合わせを押してください。Alt だけではアプリのメニューが開き、Super キーはデスクトップが使います。",
       "dictationMicUnavailableLinux": "マイクを開けませんでした。Clipy の録画設定で選んだマイクと、サウンド設定でミュートになっていないかを確認してください。",
       "localUploadBusyRecording": "まず現在の録画を終えてから、この録画をアップロードしてください。",
       "localUploadBusyUpload": "別のアップロードが実行中です。終わってからもう一度お試しください。",
@@ -207,7 +207,12 @@
       "doInstalling": "補助アプリはすでにインストール中です。",
       "doInstallFailed": "補助アプリをインストールできませんでした: {reason}",
       "doNotYourClick": "自分のマウスで Allow をクリックしてください。ほかのアプリが送ったクリックは無効です。",
-      "doNoRecording": "この作業の録画はライブラリにありません。"
+      "doNoRecording": "この作業の録画はライブラリにありません。",
+      "talkComboInUse": "その組み合わせは Clipy ですでに使われています。別の組み合わせを選ぶか、先にそちらで解除してください。",
+      "talkComboTypes": "Shift と文字や数字の組み合わせは入力に使われます。Control、Option、Command、Alt のどれかを加えるか、Shift と F1 から F20 を使ってください。",
+      "talkComboPoints": "Show の間、Control を押し続けると指し示しになります。Show には Control を含まない組み合わせを選んでください。",
+      "talkComboTaken": "その組み合わせは別のアプリが使っています。別の組み合わせを選んでください。",
+      "shortcutsBusy": "話し終えてから、ショートカットをリセットしてください。"
     },
     "sources": {
       "chooseInSystemDialogLinux": "システムのダイアログで選択"
@@ -633,7 +638,16 @@
     "clearLabel": "ショートカットを解除",
     "clear": "解除",
     "startStop": "開始 / 停止",
-    "worksAnywhere": "どこでも使えます"
+    "worksAnywhere": "どこでも使えます",
+    "needsModifier": "そのキーに Command、Control、Option のどれかを加えてください。",
+    "needsModifierPc": "そのキーに Ctrl か Alt を加えてください。",
+    "reset": {
+      "action": "初期設定に戻す",
+      "hint": "すべてのショートカットを Clipy の最初の設定に戻します。",
+      "ask": "選んだショートカットが置き換わります。続けますか?",
+      "confirm": "戻す",
+      "cancel": "キャンセル"
+    }
   },
   "effects": {
     "title": "エフェクト",

@@ -795,6 +795,10 @@ fn change_settings(app: &AppHandle, change: impl FnOnce(&mut Stored) -> Result<(
         change(&mut stored)?;
         settings::save(app, &stored)?;
     }
+    // Do's key listens only while Do is on.
+    if let Err(err) = crate::talk::combo::sync(app) {
+        tracing::warn!("the Do key is not available: {err}");
+    }
     let _ = app.emit(EVENT_SETTINGS, ());
     Ok(dto(app))
 }

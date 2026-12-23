@@ -140,6 +140,7 @@ export interface SettingsSheetProps {
   onShowRecordingControls: (enabled: boolean) => Promise<void>;
   hotkey: string;
   onHotkeyChange: (hotkey: string) => Promise<void>;
+  onResetShortcuts: () => Promise<void>;
   showInDock: boolean;
   onShowInDock: (enabled: boolean) => Promise<void>;
   openLocalArec: boolean;
@@ -450,6 +451,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
             <ShortcutsEditor
               stopHotkey={p.hotkey}
               onStopHotkeyChange={p.onHotkeyChange}
+              onReset={p.onResetShortcuts}
               onChange={clipboard.onShortcutsChange}
               clipboardHistoryEnabled={clipboard.enabled}
             />

@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslations } from "use-intl";
 import { getTalkSettings, type TalkSettingsDto } from "../../lib/bridge";
+import { isCombination } from "../../lib/hotkey";
 import { useDesktopT } from "../../lib/messages";
 import { TipArt, useReducedMotion } from "../tips/TipArt";
 import {
@@ -114,8 +115,9 @@ function Lesson({ talk }: { talk: TalkSettingsDto }) {
     showKey: talk.key,
     dictateKey: talk.dictateKey,
     talkKey: talk.key,
-    // As `space_hands_free` in talk.rs: Control keeps Control+Space.
-    spaceHandsFree: talk.key !== "control",
+    // As `space_hands_free` in talk.rs: Control keeps Control+Space, and a
+    // combination is already several keys.
+    spaceHandsFree: talk.key !== "control" && !isCombination(talk.key),
   };
   const hotkeys = defaultHotkeys(talk.platform);
   const bodyKey = tipBodyKey(tip, hotkeys);

@@ -1117,7 +1117,8 @@ export function requestDesktopPermission(
 }
 
 export function openPrivacySettings(
-  pane: DesktopPermission,
+  /** "keyboard" is macOS only: what the Fn key does by itself. */
+  pane: DesktopPermission | "keyboard",
 ): Promise<void> {
   return invoke<void>("open_privacy_settings", { pane });
 }
@@ -1538,9 +1539,14 @@ export function setRecorderShortcut(action: RecorderShortcutAction, hotkey: stri
   return invoke<void>("set_recorder_shortcut", { action, hotkey });
 }
 
+/** Puts every shortcut and talk key back to its default. Returns the start/stop key. */
+export function resetShortcuts(): Promise<string> {
+  return invoke<string>("reset_shortcuts");
+}
+
 // ─── Talk to your agent ─────────────────────────────────────────────────────
 
-/** `off`, a modifier, or a function key `f1`..`f20`. Set from Settings → Shortcuts. */
+/** `off`, a modifier, a function key `f1`..`f20`, or a combination ("Ctrl+KeyD"). Set from Settings → Shortcuts. */
 export type TalkKey =
   | "off"
   | "option"
@@ -1549,7 +1555,8 @@ export type TalkKey =
   | "right_control"
   | "fn"
   | "right_shift"
-  | `f${number}`;
+  | `f${number}`
+  | `${string}+${string}`;
 /** Show pastes words and the recording; dictate pastes words only. */
 export type TalkKind = "show" | "dictate" | "do";
 /** What macOS does on a Fn press; anything but "nothing" opens over a Fn take. */

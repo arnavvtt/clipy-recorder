@@ -6,7 +6,7 @@
  * Key names reuse the Shortcuts editor's catalog (`desktop.shortcuts.talk.keys`
  * and `keysWindows`), so a tip calls a key exactly what Settings calls it.
  */
-import { hotkeyKeycaps } from "../../lib/hotkey";
+import { formatHotkey, hotkeyKeycaps, isCombination } from "../../lib/hotkey";
 import type { DesktopT } from "../../lib/messages";
 
 export type TipPlatform = "mac" | "windows" | "linux";
@@ -41,6 +41,7 @@ export function hasKey(key: string | null | undefined): key is string {
  */
 export function shortcutsKeyLabel(key: string, platform: TipPlatform, t: DesktopT): string {
   if (!hasKey(key)) return "";
+  if (isCombination(key)) return formatHotkey(key, platform);
   if (!isNamed(key)) return key.toUpperCase();
   if (platform !== "mac" && (PC_WORD_KEYS as readonly string[]).includes(key)) {
     return t(`shortcuts.talk.keysWindows.${key}`);

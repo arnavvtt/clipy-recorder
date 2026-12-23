@@ -47,7 +47,7 @@ import {
   type LoginItemStatus,
   type PermissionStatus,
 } from "../lib/bridge";
-import { hotkeyKeycaps } from "../lib/hotkey";
+import { formatHotkey, hotkeyKeycaps, isCombination } from "../lib/hotkey";
 import { useDesktopT, type DesktopT } from "../lib/messages";
 import { byPlatform, deviceName, hostPlatform, isLinux, isMacOS, isWindows } from "../lib/platform";
 import { onboardingSteps, type StepId } from "../lib/onboardingSteps";
@@ -1408,16 +1408,26 @@ function ShowStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }
 function DictationStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
   const t = useDesktopT();
   const [dictateKey, setDictateKey] = useState<TalkKey | null>(null);
+  // macOS answers Fn too, unless it is told not to.
+  const [fnClash, setFnClash] = useState(false);
   const [learning, setLearning] = useState<boolean | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    getTalkSettings()
-      .then((talk) => setDictateKey(talk.dictateKey))
-      .catch(() => {});
+    const readKey = () =>
+      void getTalkSettings()
+        .then((talk) => {
+          setDictateKey(talk.dictateKey);
+          setFnClash(talk.platform === "mac" && talk.dictateKey === "fn" && talk.fnUsage !== "nothing");
+        })
+        .catch(() => {});
+    readKey();
+    // Back from System Settings.
+    window.addEventListener("focus", readKey);
     getTranscriptionDictionary()
       .then((dictionary) => setLearning(dictionary.learnFromEdits))
       .catch(() => {});
+    return () => window.removeEventListener("focus", readKey);
   }, []);
   const toggle = (enabled: boolean) => {
     setSaving(true);
@@ -1433,7 +1443,9 @@ function DictationStep({ onBack, onNext }: { onBack: () => void; onNext: () => v
         ? t(`shortcuts.talk.keysWindows.${dictateKey as WindowsTalkKey}`)
         : (NAMED_TALK_KEYS as readonly string[]).includes(dictateKey)
           ? t(`shortcuts.talk.keys.${dictateKey as NamedTalkKey}`)
-          : dictateKey.toUpperCase()
+          : isCombination(dictateKey)
+            ? formatHotkey(dictateKey)
+            : dictateKey.toUpperCase()
       : null;
   return (
     <StepLayout
@@ -1458,6 +1470,16 @@ function DictationStep({ onBack, onNext }: { onBack: () => void; onNext: () => v
         </p>
       ) : (
         dictateKey === "off" && <p>{t("onboarding.dictation.keyOff")}</p>
+      )}
+      {fnClash && (
+        <div className="mt-2 rounded-xl border border-subtle bg-surface px-3 py-2.5">
+          <p className="text-[12px] leading-snug text-ink-secondary">{t("onboarding.dictation.fnClash")}</p>
+          <div className="mt-2">
+            <SecondaryButton onClick={() => void openPrivacySettings("keyboard").catch((err) => setError(String(err)))}>
+              {t("settings.talk.openKeyboard")}
+            </SecondaryButton>
+          </div>
+        </div>
       )}
       {/* Windows: Dictate needs the downloaded model, and Learn from my
           edits reads the field through macOS Accessibility only. */}

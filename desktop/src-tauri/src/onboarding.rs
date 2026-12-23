@@ -250,7 +250,7 @@ fn flag<R: Runtime>(app: &AppHandle<R>, key: &str) -> bool {
 /// Dev builds share settings.json with the release app on the same Mac (same
 /// identifier) but skip the launch gate, so they neither write nor read its
 /// flags: dev and release must not change each other's setup behavior.
-const PERSIST_FLAGS: bool = !cfg!(debug_assertions);
+pub(crate) const PERSIST_FLAGS: bool = !cfg!(debug_assertions);
 
 fn set_flag(app: &AppHandle, key: &str) -> Result<(), String> {
     if !PERSIST_FLAGS {
@@ -366,6 +366,12 @@ pub enum LaunchSurface {
 
 /// Called once from `setup()`. Says what to put on screen.
 #[cfg_attr(debug_assertions, allow(dead_code))]
+/// Whether setup was finished on this computer.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) fn completed(app: &AppHandle) -> bool {
+    flag(app, COMPLETED_KEY)
+}
+
 pub fn on_launch(app: &AppHandle) -> LaunchSurface {
     let resume = flag(app, RESUME_KEY);
     if resume {

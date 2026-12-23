@@ -383,7 +383,8 @@ mod desktop_permission_tests {
 }
 
 /// Opens System Settings deep-linked to the relevant Privacy pane.
-/// `pane` is one of "screen", "accessibility", "microphone", "camera". Defaults to
+/// `pane` is one of "screen", "accessibility", "microphone", "camera", or
+/// "keyboard" (macOS: where Fn's own action is turned off). Defaults to
 /// the Privacy root if unrecognised.
 #[tauri::command]
 pub async fn open_privacy_settings(pane: Option<String>) -> Result<(), String> {
@@ -402,6 +403,7 @@ pub async fn open_privacy_settings(pane: Option<String>) -> Result<(), String> {
             Some("camera") => {
                 "x-apple.systempreferences:com.apple.preference.security?Privacy_Camera"
             }
+            Some("keyboard") => "x-apple.systempreferences:com.apple.Keyboard-Settings.extension",
             _ => "x-apple.systempreferences:com.apple.preference.security?Privacy",
         };
         std::process::Command::new("open")
@@ -6461,6 +6463,7 @@ pub fn update_recording_settings(
 pub async fn update_hotkey(app: AppHandle, hotkey: String) -> Result<(), String> {
     let new_sc = parse_hotkey(&hotkey).ok_or_else(|| UNSUPPORTED_SHORTCUT.to_string())?;
     if crate::recorder_actions::reserved_for(&app, new_sc) { return Err("This shortcut is used by a recording control".into()); }
+    if crate::talk::combo::uses(&app, new_sc) { return Err(crate::i18n::t("errors.talkComboInUse")); }
 
     let store = app.store(SETTINGS_STORE).map_err(|e| e.to_string())?;
     let old_hotkey = store

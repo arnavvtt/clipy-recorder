@@ -159,11 +159,11 @@
       "micStoppedWindows": "Nenhum som do microfone detectado. O microfone parou de enviar áudio. Verifique se ele está conectado ou escolha outra entrada.",
       "micStartFailedLinux": "O Clipy não conseguiu iniciar o seu microfone, então esta gravação não tem áudio do microfone. Verifique se há um microfone conectado e sem mudo nas configurações de som, ou escolha outro microfone.",
       "micSilentLinux": "Nenhum som do microfone detectado. Verifique se o microfone não está mudo nas configurações de som, ou escolha outra entrada.",
-      "talkKeyUnsupported": "Use uma tecla sozinha: Option, Option direito, Control, Fn, Shift direito ou F1 a F20. Letras seriam digitadas enquanto você segura, e Command impediria o Control de destacar.",
+      "talkKeyUnsupported": "Essa tecla não funciona sozinha. Pressione Fn, Option, Option direito, Control, Shift direito ou F1 a F20, ou uma combinação como Control+D. Em um notebook, segure Fn para pressionar F1 a F12.",
       "dictationMicUnavailable": "Não foi possível abrir o microfone. Confira o microfone escolhido nas configurações de gravação do Clipy e o acesso ao Microfone em Ajustes do Sistema, Privacidade e Segurança.",
       "talkKeyInUse": "Essa tecla já é usada pelo outro tipo de gravação (Option inclui o Option direito). Escolha outra tecla ou remova-a lá primeiro.",
       "dictationMicUnavailableWindows": "Não foi possível abrir o microfone. Confira o microfone escolhido nas configurações de gravação do Clipy e se o acesso ao microfone está ativado em Configurações do Windows, Privacidade e segurança, Microfone.",
-      "talkKeyUnsupportedWindows": "Use uma tecla sozinha: Ctrl, Ctrl direito, Shift direito ou F1 a F20. Letras seriam digitadas enquanto você segura, o Alt abre o menu do app quando você solta, e a tecla do Windows pertence a atalhos do Windows como Win+H.",
+      "talkKeyUnsupportedWindows": "Essa tecla não funciona sozinha. Pressione Ctrl, Ctrl direito, Shift direito ou F1 a F20, ou uma combinação como Ctrl+Alt+D. Alt sozinho abre o menu do app, e a tecla do Windows é do Windows.",
       "waylandNoPortalLinux": "O Clipy grava o Wayland pelo portal de compartilhamento de tela da área de trabalho, e esta sessão não tem nenhum. Instale o xdg-desktop-portal e o backend da sua área de trabalho (xdg-desktop-portal-gnome, -kde, -wlr ou -hyprland) e entre de novo, ou escolha uma sessão “X11” ou “Xorg” na tela de login.",
       "x11NoDisplayLinux": "O Clipy não conseguiu acessar a sua tela do X11, então não pode gravar a tela. Inicie o Clipy pela sua sessão da área de trabalho (DISPLAY precisa estar definido) e tente de novo.",
       "waylandPickWindowLinux": "No Wayland, as janelas são escolhidas na caixa de diálogo do sistema. Escolha “Escolher na caixa de diálogo do sistema” e depois selecione a janela lá.",
@@ -182,7 +182,7 @@
       "noGraphicalSessionLinux": "Nenhuma sessão gráfica encontrada (nem WAYLAND_DISPLAY nem DISPLAY está definido). Inicie o Clipy de dentro da sua sessão da área de trabalho.",
       "cameraPermissionLinux": "O Clipy não consegue abrir a câmera. Confirme que o seu usuário pode usar dispositivos de vídeo (na maioria dos sistemas, o grupo “video”) e tente de novo.",
       "cameraBusyLinux": "A câmera está sendo usada por outro app. Feche-a nesse app e tente de novo.",
-      "talkKeyUnsupportedLinux": "Use uma tecla sozinha: Ctrl, Ctrl direito, Shift direito ou F1 a F20. Letras seriam digitadas enquanto você segura, o Alt abre o menu do app quando você solta, e a tecla Super pertence aos atalhos da sua área de trabalho.",
+      "talkKeyUnsupportedLinux": "Essa tecla não funciona sozinha. Pressione Ctrl, Ctrl direito, Shift direito ou F1 a F20, ou uma combinação como Ctrl+Alt+D. Alt sozinho abre o menu do app, e a tecla Super é da sua área de trabalho.",
       "dictationMicUnavailableLinux": "Não foi possível abrir o microfone. Confira o microfone escolhido nas configurações de gravação do Clipy e se ele não está mudo nas configurações de som.",
       "localUploadBusyRecording": "Termine a gravação atual primeiro e depois envie esta.",
       "localUploadBusyUpload": "Outro envio ainda está em andamento. Tente de novo quando ele terminar.",
@@ -207,7 +207,12 @@
       "doInstalling": "O app auxiliar já está sendo instalado.",
       "doInstallFailed": "O app auxiliar não foi instalado: {reason}",
       "doNotYourClick": "Clique em Permitir (Allow) com o seu próprio mouse. Cliques enviados por outros apps não contam.",
-      "doNoRecording": "Esta tarefa não tem gravação na sua biblioteca."
+      "doNoRecording": "Esta tarefa não tem gravação na sua biblioteca.",
+      "talkComboInUse": "O Clipy já usa essa combinação. Escolha outra ou remova-a lá primeiro.",
+      "talkComboTypes": "Shift com uma letra ou um número digita. Adicione Control, Option, Command ou Alt, ou use Shift com F1 a F20.",
+      "talkComboPoints": "Segurar Control aponta para as coisas enquanto você mostra. Para Mostrar, escolha uma combinação sem Control.",
+      "talkComboTaken": "Outro app já usa essa combinação. Escolha outra.",
+      "shortcutsBusy": "Termine de falar e depois restaure os atalhos."
     },
     "sources": {
       "chooseInSystemDialogLinux": "Escolher na caixa de diálogo do sistema"
@@ -633,7 +638,16 @@
     "clearLabel": "Limpar atalho",
     "clear": "Limpar",
     "startStop": "Iniciar / parar",
-    "worksAnywhere": "Funciona em qualquer lugar"
+    "worksAnywhere": "Funciona em qualquer lugar",
+    "needsModifier": "Adicione Command, Control ou Option a essa tecla.",
+    "needsModifierPc": "Adicione Ctrl ou Alt a essa tecla.",
+    "reset": {
+      "action": "Restaurar padrões",
+      "hint": "Deixa todos os atalhos como vieram no Clipy.",
+      "ask": "Isso substitui os atalhos que você escolheu. Continuar?",
+      "confirm": "Restaurar",
+      "cancel": "Cancelar"
+    }
   },
   "effects": {
     "title": "Efeitos",

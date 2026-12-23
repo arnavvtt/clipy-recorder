@@ -5,6 +5,7 @@ import {
   captureTalkKey,
   getRecorderShortcuts,
   getTalkSettings,
+  openPrivacySettings,
   setRecorderShortcut,
   setTalkSettings,
   type RecorderShortcutAction,
@@ -13,8 +14,21 @@ import {
   type TalkKind,
   type TalkSettingsDto,
 } from "../../lib/bridge";
-import { formatHotkey, hotkeyKeycaps as keycaps, isImeComposing, shortcutCaptureAction } from "../../lib/hotkey";
+import {
+  formatHotkey,
+  hotkeyFromEvent,
+  hotkeyKeycaps as keycaps,
+  isCombination,
+  isImeComposing,
+  shortcutCaptureAction,
+} from "../../lib/hotkey";
+import { useDesktopT } from "../../lib/messages";
+import { isMacOS } from "../../lib/platform";
+import { inlineKeyLabel } from "../tips/tipKeys";
 import { Icon, Switch } from "./ui";
+
+const PILL =
+  "shrink-0 rounded-full border border-strong px-3.5 py-1.5 text-[13px] font-semibold text-ink-text transition-colors hover:border-flash-500/50 hover:bg-flash-500/10 hover:text-flash-600 disabled:opacity-50";
 
 /** Rows in order; label and hint are `desktop.shortcuts.rows.<action>`. */
 const ROWS: RecorderShortcutAction[] = [
@@ -33,9 +47,25 @@ type NamedTalkKey = (typeof NAMED_TALK_KEYS)[number];
 export const WINDOWS_TALK_KEYS = ["control", "right_control", "right_shift"] as const;
 export type WindowsTalkKey = (typeof WINDOWS_TALK_KEYS)[number];
 
-/** Keycaps for a talk key: one key, held or pressed twice. Names from `talk.keys`. */
+/** The keys offered to click while a talk field listens. */
+const TALK_KEY_CHOICES: Record<TalkSettingsDto["platform"], TalkKey[]> = {
+  mac: ["fn", "option", "right_option", "control", "right_shift"],
+  windows: ["right_control", "right_shift", "control", "f9"],
+  linux: ["right_control", "right_shift", "control", "f9"],
+};
+
+/** Option covers Right Option too (`TalkKey::overlaps` in talk.rs). */
+function sameTalkKey(a: TalkKey, b: TalkKey): boolean {
+  const family = (key: TalkKey) => (key === "right_option" ? "option" : key === "right_control" ? "control" : key);
+  return family(a) === family(b);
+}
+
+type Field = RecorderShortcutAction | "stop" | TalkKind;
+
+/** Keycaps for a talk key: one key or a combination, held or pressed twice. Names from `talk.keys`. */
 export function talkKeycaps(key: TalkKey, name: (key: NamedTalkKey) => string): string[] {
   if (key === "off") return [];
+  if (isCombination(key)) return keycaps(key);
   return [(NAMED_TALK_KEYS as readonly string[]).includes(key) ? name(key as NamedTalkKey) : key.toUpperCase()];
 }
 
@@ -64,11 +94,14 @@ function unavailableShortcut(
 export function ShortcutsEditor({
   stopHotkey,
   onStopHotkeyChange,
+  onReset,
   onChange,
   clipboardHistoryEnabled,
 }: {
   stopHotkey: string;
   onStopHotkeyChange: (hotkey: string) => Promise<void>;
+  /** Puts every shortcut back to its default, start/stop included. */
+  onReset: () => Promise<void>;
   /** Called with the fresh rows after any change. */
   onChange?: (rows: RecorderShortcutDto[]) => void;
   /**
@@ -79,18 +112,25 @@ export function ShortcutsEditor({
 }) {
   const t = useTranslations("desktop.shortcuts");
   const tTalk = useTranslations("desktop.settings.talk");
+  const desktopT = useDesktopT();
   const id = useId();
-  const fields = useRef<Partial<Record<RecorderShortcutAction | "stop" | TalkKind, HTMLButtonElement | null>>>({});
+  const fields = useRef<Partial<Record<Field, HTMLButtonElement | null>>>({});
   const [rows, setRows] = useState<RecorderShortcutDto[]>([]);
-  const [listening, setListening] = useState<RecorderShortcutAction | "stop" | TalkKind | null>(null);
+  const [listening, setListening] = useState<Field | null>(null);
   const listeningTalk = listening === "show" || listening === "dictate" || listening === "do";
   const [talk, setTalk] = useState<TalkSettingsDto | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  /** What went wrong, shown under the field it is about (`null`: the list). */
+  const [error, setErrorAt] = useState<{ at: Field | null; text: string } | null>(null);
+  const setError = useCallback(
+    (text: string | null, at: Field | null = null) => setErrorAt(text === null ? null : { at, text }),
+    [],
+  );
   const errorLine = useRef<HTMLParagraphElement>(null);
-  // The line is below a list that is longer than the window.
+  // The list is longer than the window.
   useEffect(() => {
     if (error) errorLine.current?.scrollIntoView?.({ block: "nearest" });
   }, [error]);
+  const [confirmReset, setConfirmReset] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // Drops a slower response once a newer read has started, so a focus
@@ -145,7 +185,7 @@ export function ShortcutsEditor({
       try {
         await captureTalkKey(kind);
       } catch (err) {
-        setError(String(err));
+        setError(String(err), kind);
       } finally {
         // A newer field may have taken over; leave it listening.
         setListening((current) => (current === kind ? null : current));
@@ -164,21 +204,59 @@ export function ShortcutsEditor({
     };
   }, [listeningTalk]);
 
-  const clearTalkKey = useCallback(
-    async (kind: TalkKind) => {
+  const saveTalkKey = useCallback(
+    async (kind: TalkKind, key: TalkKey) => {
       setError(null);
       try {
-        await setTalkSettings(
-          kind === "show" ? { key: "off" } : kind === "dictate" ? { dictateKey: "off" } : { doKey: "off" },
-        );
+        await setTalkSettings(kind === "show" ? { key } : kind === "dictate" ? { dictateKey: key } : { doKey: key });
       } catch (err) {
-        setError(String(err));
+        setError(String(err), kind);
       } finally {
         talkChanged();
       }
     },
-    [talkChanged],
+    [setError, talkChanged],
   );
+
+  /** A key chosen here, not by the native capture, which stops. */
+  const chooseTalkKey = useCallback(
+    async (kind: TalkKind, key: TalkKey) => {
+      setListening(null);
+      await cancelTalkKeyCapture().catch(() => {});
+      await saveTalkKey(kind, key);
+    },
+    [saveTalkKey],
+  );
+
+  // One key on its own is read by the app; a combination is read here, as
+  // for every other shortcut.
+  useEffect(() => {
+    if (!listeningTalk) return;
+    const onKey = (e: KeyboardEvent) => {
+      const combination = hotkeyFromEvent(e);
+      if (!combination || !isCombination(combination)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void chooseTalkKey(listening as TalkKind, combination);
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [listening, listeningTalk, chooseTalkKey]);
+
+  const reset = useCallback(async () => {
+    setConfirmReset(false);
+    setBusy(true);
+    setError(null);
+    try {
+      await onReset();
+    } catch (err) {
+      setError(String(err));
+    } finally {
+      setBusy(false);
+      refresh();
+      talkChanged();
+    }
+  }, [onReset, refresh, setError, talkChanged]);
 
   // Pause Music, Spotify or TV while a talk take runs. Off by default.
   const savePauseMedia = useCallback(
@@ -222,7 +300,7 @@ export function ShortcutsEditor({
         }
         refresh();
       } catch (err) {
-        setError(String(err));
+        setError(err instanceof Error ? err.message : String(err), target);
       } finally {
         setBusy(false);
         setListening(null);
@@ -244,13 +322,14 @@ export function ShortcutsEditor({
       }
       e.preventDefault();
       e.stopPropagation();
-      if (action.kind === "cancel") setListening(null);
+      if (action.kind === "alone") setError(t(isMacOS ? "needsModifier" : "needsModifierPc"), target);
+      else if (action.kind === "cancel") setListening(null);
       else if (action.kind === "clear") void commit(target, "");
       else if (action.kind === "set") void commit(target, action.hotkey);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [listening, listeningTalk, busy, commit]);
+  }, [listening, listeningTalk, busy, commit, setError, t]);
 
   const keyField = ({
     target,
@@ -263,7 +342,7 @@ export function ShortcutsEditor({
     pressText,
     describedBy,
   }: {
-    target: RecorderShortcutAction | "stop" | TalkKind;
+    target: Field;
     caps: string[];
     name: string;
     hotkey: string;
@@ -348,9 +427,48 @@ export function ShortcutsEditor({
       describedBy,
     });
 
+  const problem = (target: Field) =>
+    error?.at === target ? (
+      <p ref={errorLine} role="alert" className="text-[12px] leading-snug text-flash-600">{error.text}</p>
+    ) : null;
+
+  const talkKeyName = (key: TalkKey) =>
+    talkKeycaps(key, (k) =>
+      // Linux offers Windows' keys (Ctrl, Right Ctrl, Right Shift, F-keys).
+      talk?.platform !== "mac" && (WINDOWS_TALK_KEYS as readonly string[]).includes(k)
+        ? t(`talk.keysWindows.${k as WindowsTalkKey}`)
+        : t(`talk.keys.${k}`),
+    );
+
+  /** Keys to click while a talk field listens, for a hand that is not sure what works. */
+  const choices = (kind: TalkKind) => {
+    if (listening !== kind || !talk) return null;
+    const taken = { show: [talk.dictateKey, talk.doKey], dictate: [talk.key, talk.doKey], do: [talk.key, talk.dictateKey] }[kind];
+    return (
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[12px] text-ink-secondary">{t("talk.orPick")}</span>
+        {TALK_KEY_CHOICES[talk.platform]
+          .filter((key) => !taken.some((other) => sameTalkKey(key, other)))
+          .map((key) => (
+            <button
+              key={key}
+              type="button"
+              tabIndex={-1}
+              // Keeps the field listening until the click lands.
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => void chooseTalkKey(kind, key)}
+              className="h-7 rounded-md border border-strong bg-surface px-2 text-[12px] font-semibold text-ink-text transition-colors hover:border-flash-500/50 hover:text-flash-600"
+            >
+              {inlineKeyLabel(key, talk.platform, desktopT)}
+            </button>
+          ))}
+      </div>
+    );
+  };
+
   return (
     <div>
-      <Row id={`${id}-stop`} label={t("startStop")} hint={t("worksAnywhere")}>
+      <Row id={`${id}-stop`} label={t("startStop")} hint={t("worksAnywhere")} warning={problem("stop")}>
         {field("stop", t("stopName"), stopHotkey)}
       </Row>
       {talk?.supported &&
@@ -363,14 +481,9 @@ export function ShortcutsEditor({
           const key = { show: talk.key, dictate: talk.dictateKey, do: talk.doKey }[kind];
           const name = { show: t("talk.label"), dictate: t("talk.dictateLabel"), do: t("talk.doLabel") }[kind];
           const hint = { show: t("talk.hint"), dictate: t("talk.dictateHint"), do: t("talk.doHint") }[kind];
-          const caps = talkKeycaps(key, (k) =>
-            // Linux offers Windows' keys (Ctrl, Right Ctrl, Right Shift, F-keys).
-            talk.platform !== "mac" && (WINDOWS_TALK_KEYS as readonly string[]).includes(k)
-              ? t(`talk.keysWindows.${k as WindowsTalkKey}`)
-              : t(`talk.keys.${k}`),
-          );
+          const caps = talkKeyName(key);
           return (
-            <Row key={kind} id={`${id}-${kind}`} label={name} hint={hint}>
+            <Row key={kind} id={`${id}-${kind}`} label={name} hint={hint} warning={problem(kind) ?? choices(kind)}>
               {keyField({
                 target: kind,
                 caps,
@@ -380,7 +493,7 @@ export function ShortcutsEditor({
                 // other talk field listens just stops that one.
                 onCapture: () => (listeningTalk ? void cancelTalkKeyCapture() : void recordTalkKey(kind)),
                 onCancel: () => void cancelTalkKeyCapture(),
-                onClear: () => void clearTalkKey(kind),
+                onClear: () => void saveTalkKey(kind, "off"),
                 pressText: t("talk.press"),
               })}
             </Row>
@@ -396,7 +509,16 @@ export function ShortcutsEditor({
       {talk?.supported &&
         [talk.key, talk.dictateKey, talk.doKey].includes("fn") &&
         talk.fnUsage !== "nothing" && (
-          <p className="px-5 pb-2 text-[12px] leading-snug text-flash-600">{tTalk("fnClash")}</p>
+          <div className="px-5 pb-2">
+            <p className="text-[12px] leading-snug text-flash-600">{tTalk("fnClash")}</p>
+            <button
+              type="button"
+              onClick={() => void openPrivacySettings("keyboard").catch((err) => setError(String(err)))}
+              className="mt-1 text-[12px] font-semibold text-sheet-link hover:underline"
+            >
+              {tTalk("openKeyboard")}
+            </button>
+          </div>
         )}
       {talk?.supported && talk.platform === "mac" && [talk.key, talk.dictateKey, talk.doKey].includes("control") && (
         <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{tTalk("controlHint")}</p>
@@ -443,18 +565,36 @@ export function ShortcutsEditor({
             label={t(`rows.${action}.label`)}
             hint={t(`rows.${action}.hint`)}
             warning={
-              unavailable ? (
+              problem(action) ?? (unavailable ? (
                 <p id={warningId} role="status" className="text-[11px] leading-snug text-flash-600">
                   {t("unavailable")}
                 </p>
-              ) : null
+              ) : null)
             }
           >
             {field(action, t(`rows.${action}.label`), current?.hotkey ?? "", unavailable ? warningId : undefined)}
           </Row>
         );
       })}
-      {error && <p ref={errorLine} role="alert" className="px-5 pb-2 text-[12px] text-flash-600">{error}</p>}
+      <div className="mt-2 flex items-center gap-3 border-t border-subtle px-5 pt-4">
+        <p className="min-w-0 flex-1 text-[12px] leading-snug text-ink-secondary">
+          {confirmReset ? t("reset.ask") : t("reset.hint")}
+        </p>
+        {confirmReset && (
+          <button type="button" onClick={() => setConfirmReset(false)} className={PILL}>{t("reset.cancel")}</button>
+        )}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => (confirmReset ? void reset() : setConfirmReset(true))}
+          className={PILL}
+        >
+          {confirmReset ? t("reset.confirm") : t("reset.action")}
+        </button>
+      </div>
+      {error && error.at === null && (
+        <p ref={errorLine} role="alert" className="px-5 pb-2 pt-2 text-[12px] text-flash-600">{error.text}</p>
+      )}
     </div>
   );
 }

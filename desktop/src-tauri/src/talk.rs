@@ -12,8 +12,11 @@
 //!
 //! Keys (Settings → Shortcuts), one per kind of take:
 //! - Show (Option by default): words and recording.
-//! - Dictate (Control by default): words only. Flare is off during a
-//!   dictation take, since holding Control is how it is started.
+//! - Dictate (Fn by default on the Mac): words only. Flare is off during a
+//!   dictation take, since Control can be the key that starts it.
+//! - Do (no default): say a task and Clipy does it.
+//! - Each is one key pressed on its own, or a combination such as Control+D
+//!   (`combo`), which the system's shortcut registry keeps for Clipy.
 //! - Hold a key to talk; letting go stops the take and pastes.
 //! - Double-tap it to talk hands-free; press it once more to stop and paste
 //!   (any clean press for a dictation, under `SHOW_STOP_TAP_MAX_MS` for a
@@ -253,6 +256,10 @@ pub(crate) enum TalkKey {
     RightShift,
     /// F1 to F20, by number.
     Function(u8),
+    /// A combination such as Control+D ("Ctrl+KeyD"), kept by the system's
+    /// shortcut registry so the app in front never types it (`combo`).
+    /// Always made by [`combo::parse`], so equal keys are equal strings.
+    Combo(&'static str),
 }
 
 const FUNCTION_NAMES: [&str; 20] = [
@@ -294,7 +301,8 @@ impl TalkKey {
             other => FUNCTION_NAMES
                 .iter()
                 .position(|name| *name == other)
-                .map(|i| Self::Function(i as u8 + 1)),
+                .map(|i| Self::Function(i as u8 + 1))
+                .or_else(|| combo::parse(other).map(Self::Combo)),
         }
     }
 
@@ -308,6 +316,7 @@ impl TalkKey {
             Self::Fn => "fn",
             Self::RightShift => "right_shift",
             Self::Function(n) => FUNCTION_NAMES[(n.clamp(1, 20) - 1) as usize],
+            Self::Combo(keys) => keys,
         }
     }
 
@@ -369,7 +378,7 @@ pub(crate) struct TalkKeys {
 /// fine: nobody reaches for Space with their right thumb while their right
 /// pinky holds Right Ctrl for completion.
 pub(crate) fn space_hands_free(key: TalkKey) -> bool {
-    !matches!(key, TalkKey::Off | TalkKey::Control)
+    !matches!(key, TalkKey::Off | TalkKey::Control | TalkKey::Combo(_))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -605,8 +614,11 @@ fn stored_key(app: &AppHandle, store_key: &str) -> Option<TalkKey> {
         .and_then(|v| v.as_str().and_then(TalkKey::parse))
 }
 
-/// The Mac's defaults: Option shows, Control dictates.
-pub(crate) const MAC_DEFAULT_KEYS: (TalkKey, TalkKey) = (TalkKey::Option, TalkKey::Control);
+/// The Mac's defaults: Option shows, Fn dictates. An install set up when
+/// Control was the Dictate key keeps it (`keep_earlier_dictate_key`).
+pub(crate) const MAC_DEFAULT_KEYS: (TalkKey, TalkKey) = (TalkKey::Option, TalkKey::Fn);
+/// Set once this install's default Dictate key was settled.
+const DEFAULTS_STORE: &str = "talk_defaults";
 /// Windows' defaults: Right Shift shows, Right Ctrl dictates. Both are
 /// rarely pressed alone (capitals and one-handed shortcuts use the left
 /// keys, and a letter pressed with either makes the press a shortcut), they
@@ -651,7 +663,7 @@ pub(crate) fn resolve_keys_from(
 /// Windows: a key Windows cannot use (a Mac key name in settings copied
 /// over) reads as that kind's default.
 pub(crate) fn windows_keys(show: Option<TalkKey>, dictate: Option<TalkKey>) -> (TalkKey, TalkKey) {
-    let allowed = |key: Option<TalkKey>| key.filter(|key| win_allowed(*key));
+    let allowed = |key: Option<TalkKey>| key.filter(|key| pc_key(*key));
     resolve_keys_from(allowed(show), allowed(dictate), WINDOWS_DEFAULT_KEYS)
 }
 
@@ -660,7 +672,7 @@ pub(crate) fn windows_keys(show: Option<TalkKey>, dictate: Option<TalkKey>) -> (
 /// (a Mac key name in settings copied over) reads as Off too.
 pub(crate) fn linux_keys(show: Option<TalkKey>, dictate: Option<TalkKey>) -> (TalkKey, TalkKey) {
     let chosen =
-        |key: Option<TalkKey>| Some(key.filter(|key| win_allowed(*key)).unwrap_or(TalkKey::Off));
+        |key: Option<TalkKey>| Some(key.filter(|key| pc_key(*key)).unwrap_or(TalkKey::Off));
     resolve_keys_from(chosen(show), chosen(dictate), LINUX_DEFAULT_KEYS)
 }
 
@@ -686,6 +698,39 @@ pub(crate) fn resolve_do_key(on: bool, chosen: Option<TalkKey>, others: (TalkKey
         .unwrap_or(TalkKey::Off)
 }
 
+/// What to store as the Dictate key when Control stopped being the Mac's
+/// default: Control for someone who finished setup with it, so an update never
+/// changes the key they hold. A new install, and a key already chosen, stay as
+/// they are.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn earlier_dictate_key(settled: bool, set_up: bool, chosen: bool) -> Option<TalkKey> {
+    (!settled && set_up && !chosen).then_some(TalkKey::Control)
+}
+
+#[cfg(target_os = "macos")]
+fn keep_earlier_dictate_key(app: &AppHandle) {
+    // A dev build shares the settings file with the release app but cannot tell
+    // that setup was finished, so it leaves this to the release app.
+    if !crate::onboarding::PERSIST_FLAGS {
+        return;
+    }
+    let Ok(store) = app.store(crate::commands::SETTINGS_STORE) else {
+        return;
+    };
+    let settled = store.get(DEFAULTS_STORE).is_some();
+    if settled {
+        return;
+    }
+    let chosen = store.get(DICTATE_KEY_STORE).is_some();
+    if let Some(key) = earlier_dictate_key(settled, crate::onboarding::completed(app), chosen) {
+        store.set(DICTATE_KEY_STORE, serde_json::json!(key.as_str()));
+    }
+    store.set(DEFAULTS_STORE, serde_json::json!("fn"));
+    if let Err(err) = store.save() {
+        tracing::warn!("the default talk keys were not saved: {err}");
+    }
+}
+
 /// Every key that listens: show, dictate, do.
 pub(crate) fn listening_keys(app: &AppHandle) -> [TalkKey; 3] {
     let (show, dictate) = talk_keys(app);
@@ -697,7 +742,13 @@ pub(crate) fn listening_keys(app: &AppHandle) -> [TalkKey; 3] {
     ]
 }
 
-/// Whether Windows can use `key` to talk: Ctrl, Right Ctrl, Right Shift and
+/// A saved key Windows and Linux can listen for: one of `win_allowed`, or a
+/// combination.
+fn pc_key(key: TalkKey) -> bool {
+    win_allowed(key) || matches!(key, TalkKey::Combo(_))
+}
+
+/// Whether Windows can use `key` on its own to talk: Ctrl, Right Ctrl, Right Shift and
 /// F1 to F20 (Off clears it). Not Alt (letting it go alone opens the
 /// focused app's menu, which would take the paste), not Fn (keyboards
 /// handle it themselves; Windows never sees it), not the Windows key.
@@ -847,7 +898,8 @@ pub fn get_talk_settings(app: AppHandle) -> TalkSettingsDto {
     }
 }
 
-#[tauri::command]
+// Off the main thread, which registering a combination waits for.
+#[tauri::command(async)]
 pub fn set_talk_settings(
     app: AppHandle,
     key: Option<String>,
@@ -879,6 +931,12 @@ pub fn set_talk_settings(
     if do_final.overlaps(show_final) || do_final.overlaps(dictate_final) {
         return Err(crate::i18n::t("errors.doKeyInUse"));
     }
+    for next in [show_next, dictate_next, do_next].into_iter().flatten() {
+        if combo::shortcut(next).is_some_and(|keys| crate::recorder_actions::in_use(&app, keys)) {
+            return Err(crate::i18n::t("errors.talkComboInUse"));
+        }
+    }
+    let before = [KEY_STORE, DICTATE_KEY_STORE, DO_KEY_STORE].map(|key| (key, store.get(key)));
     if let Some(next) = do_next {
         store.set(DO_KEY_STORE, serde_json::json!(next.as_str()));
     }
@@ -898,11 +956,34 @@ pub fn set_talk_settings(
         store.set(SOUNDS_STORE, serde_json::json!(on));
     }
     store.save().map_err(|e| e.to_string())?;
+    if let Err(err) = combo::sync(&app) {
+        // Another app has the combination: keep the key that worked.
+        for (key, value) in before {
+            match value {
+                Some(value) => store.set(key, value),
+                None => {
+                    store.delete(key);
+                }
+            }
+        }
+        store.save().map_err(|e| e.to_string())?;
+        let _ = combo::sync(&app);
+        return Err(err);
+    }
     if pause_media == Some(true) {
         // Ask for Automation access now, not during the first take.
         crate::media_pause::request_permission();
     }
     Ok(())
+}
+
+/// Forgets the chosen talk keys, so the defaults apply. The caller saves.
+pub(crate) fn forget_keys<R: tauri::Runtime>(store: &tauri_plugin_store::Store<R>) {
+    for key in [KEY_STORE, DICTATE_KEY_STORE, DO_KEY_STORE] {
+        store.delete(key);
+    }
+    // Asked for, so `keep_earlier_dictate_key` must not bring Control back.
+    store.set(DEFAULTS_STORE, serde_json::json!("fn"));
 }
 
 /// Whether talk is built here: macOS, and the official Windows app. Clipy
@@ -939,6 +1020,13 @@ fn unsupported_key_message() -> String {
 fn key_allowed_here(key: TalkKey, kind: TalkKind) -> Result<(), String> {
     if key == TalkKey::Off {
         return Ok(());
+    }
+    if let TalkKey::Combo(_) = key {
+        return match combo::refusal(key, kind) {
+            _ if !supported_here() => Err(unsupported_key_message()),
+            Some(why) => Err(crate::i18n::t(why)),
+            None => Ok(()),
+        };
     }
     if cfg!(target_os = "macos") {
         // The Mac never captures Right Ctrl (`captured_key`).
@@ -979,11 +1067,21 @@ pub async fn capture_talk_key(
         None => TalkKind::Show,
         Some(value) => TalkKind::parse(value).ok_or_else(|| format!("unknown talk kind: {value}"))?,
     };
+    combo::CLIPYS_OWN.store(false, std::sync::atomic::Ordering::SeqCst);
+    // A combination Clipy already owns never reaches Settings; say so.
+    let in_use = |err: String| {
+        if combo::CLIPYS_OWN.load(std::sync::atomic::Ordering::SeqCst) {
+            crate::i18n::t("errors.talkComboInUse")
+        } else {
+            err
+        }
+    };
     #[cfg(target_os = "macos")]
     {
         let captured = tauri::async_runtime::spawn_blocking(mac::capture_key)
             .await
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string())?
+            .map_err(in_use)?;
         let Some(key) = captured else {
             return Ok(None);
         };
@@ -999,7 +1097,8 @@ pub async fn capture_talk_key(
     {
         let captured = tauri::async_runtime::spawn_blocking(win::capture_key)
             .await
-            .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string())?
+            .map_err(in_use)?;
         let Some(key) = captured else {
             return Ok(None);
         };
@@ -1013,8 +1112,24 @@ pub async fn capture_talk_key(
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
-        let _ = (app, kind);
+        let _ = (app, kind, in_use);
         Err("Talk to your agent is not available on this platform".into())
+    }
+}
+
+/// Whether Settings is waiting for a talk key.
+pub(crate) fn capturing_key() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        mac::CAPTURING.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    {
+        win::CAPTURING.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
+    {
+        false
     }
 }
 
@@ -1097,14 +1212,16 @@ pub fn init(app: &AppHandle) {
         if sounds_on(app) {
             crate::sound_cue::preload();
         }
+        keep_earlier_dictate_key(app);
         mac::init(app);
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     if supported_here() {
         win::init(app);
     }
-    #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
-    let _ = app;
+    if let Err(err) = combo::sync(app) {
+        tracing::warn!("a talk key combination is not available: {err}");
+    }
 }
 
 /// Whether a talk take runs and nothing has asked it to end yet: not let
@@ -1735,7 +1852,11 @@ fn modifier_keys(key: TalkKey, flags: u64) -> Option<(bool, bool)> {
             has(COMMAND_FLAG | OPTION_FLAG),
         ),
         // Right Ctrl is a Windows key; the Mac never captures it.
-        TalkKey::Off | TalkKey::Fn | TalkKey::RightControl | TalkKey::Function(_) => return None,
+        TalkKey::Off
+        | TalkKey::Fn
+        | TalkKey::RightControl
+        | TalkKey::Function(_)
+        | TalkKey::Combo(_) => return None,
     })
 }
 
@@ -1745,6 +1866,9 @@ fn modifier_keys(key: TalkKey, flags: u64) -> Option<(bool, bool)> {
 fn captured_key(flags: u64, fn_down: bool, keys_down: &[u16]) -> Option<Result<TalkKey, ()>> {
     const FN_FLAG: u64 = 0x0080_0000;
     let has = |mask: u64| flags & mask != 0;
+    // A Mac laptop reaches F1 to F12 only with Fn held, so that press is the
+    // function key, not two keys.
+    let function = keys_down.iter().any(|code| FUNCTION_KEYCODES.contains(code));
     let modifiers = [
         (has(OPTION_FLAG) && has(RIGHT_OPTION_BIT), Ok(TalkKey::RightOption)),
         (has(OPTION_FLAG) && has(LEFT_OPTION_BIT), Ok(TalkKey::Option)),
@@ -1753,7 +1877,7 @@ fn captured_key(flags: u64, fn_down: bool, keys_down: &[u16]) -> Option<Result<T
         (has(COMMAND_FLAG), Err(())),
         (has(SHIFT_FLAG) && has(RIGHT_SHIFT_BIT), Ok(TalkKey::RightShift)),
         (has(SHIFT_FLAG) && has(LEFT_SHIFT_BIT), Err(())),
-        (fn_down || has(FN_FLAG), Ok(TalkKey::Fn)),
+        ((fn_down || has(FN_FLAG)) && !function, Ok(TalkKey::Fn)),
     ];
     let mut held: Vec<Result<TalkKey, ()>> = modifiers
         .into_iter()
@@ -1773,6 +1897,181 @@ fn captured_key(flags: u64, fn_down: bool, keys_down: &[u16]) -> Option<Result<T
         0 => None,
         1 => held.pop(),
         _ => Some(Err(())),
+    }
+}
+
+/// What a press being captured stands for so far, given the next reading:
+/// one key, or `Err` once two were down together. Fn goes down before a
+/// function key and up after it, and the function key is the one meant.
+fn pressed_so_far(seen: Option<Result<TalkKey, ()>>, now: Result<TalkKey, ()>) -> Result<TalkKey, ()> {
+    match (seen, now) {
+        (None, now) => now,
+        (Some(Ok(a)), Ok(b)) if a == b => Ok(a),
+        (Some(Ok(TalkKey::Fn)), Ok(key @ TalkKey::Function(_)))
+        | (Some(Ok(key @ TalkKey::Function(_))), Ok(TalkKey::Fn)) => Ok(key),
+        // Two keys together: a combination, not one key.
+        _ => Err(()),
+    }
+}
+
+// ---------- Key combinations (`TalkKey::Combo`) ----------
+
+/// Talk keys that are combinations. The system's shortcut registry keeps the
+/// keys from the app in front and says when they go down and up; the trackers
+/// read that instead of the keyboard.
+pub(crate) mod combo {
+    use super::{TalkKey, TalkKeys, TalkKind};
+    use parking_lot::Mutex;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+    use tauri::AppHandle;
+    use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, Shortcut};
+
+    /// The keys held while a combination is chosen can repeat, and must not
+    /// start a take at once.
+    const SETTLE: Duration = Duration::from_secs(1);
+
+    /// The registered combination of each kind, in `listening_keys`' order.
+    static HELD: Mutex<[Option<(Shortcut, Instant)>; 3]> = Mutex::new([None; 3]);
+    static DOWN: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
+    /// A shortcut of Clipy's own was pressed while Settings waited for a key.
+    pub(crate) static CLIPYS_OWN: AtomicBool = AtomicBool::new(false);
+    /// One registration at a time.
+    static SYNCING: Mutex<()> = Mutex::new(());
+
+    /// The combination in one spelling, or `None` when it is not one. The
+    /// strings live as long as the app; there are as many as keys tried.
+    pub(super) fn parse(value: &str) -> Option<&'static str> {
+        static KNOWN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
+        let keys = crate::commands::parse_hotkey(value)?;
+        let mut parts: Vec<&str> = [
+            // The registry stores Command and the Windows key as SUPER.
+            (Modifiers::META | Modifiers::SUPER, "Meta"),
+            (Modifiers::CONTROL, "Ctrl"),
+            (Modifiers::ALT, "Alt"),
+            (Modifiers::SHIFT, "Shift"),
+        ]
+        .into_iter()
+        .filter(|(modifier, _)| keys.mods.intersects(*modifier))
+        .map(|(_, name)| name)
+        .collect();
+        parts.push(value.rsplit('+').next()?);
+        let spelled = parts.join("+");
+        let mut known = KNOWN.lock();
+        if let Some(same) = known.iter().find(|one| **one == spelled) {
+            return Some(*same);
+        }
+        let kept: &'static str = Box::leak(spelled.into_boxed_str());
+        known.push(kept);
+        Some(kept)
+    }
+
+    pub(crate) fn shortcut(key: TalkKey) -> Option<Shortcut> {
+        match key {
+            TalkKey::Combo(keys) => crate::commands::parse_hotkey(keys),
+            _ => None,
+        }
+    }
+
+    fn is_function_key(code: Code) -> bool {
+        use Code::*;
+        matches!(
+            code,
+            F1 | F2 | F3 | F4 | F5 | F6 | F7 | F8 | F9 | F10 | F11 | F12 | F13 | F14 | F15 | F16
+                | F17 | F18 | F19 | F20
+        )
+    }
+
+    /// Why a combination cannot be `kind`'s key, as a message key.
+    pub(super) fn refusal(key: TalkKey, kind: TalkKind) -> Option<&'static str> {
+        let keys = shortcut(key)?;
+        if keys.mods == Modifiers::SHIFT && !is_function_key(keys.key) {
+            // Shift+D is how a capital D is typed.
+            return Some("errors.talkComboTypes");
+        }
+        // Holding Control during a Show take points; a combination with it
+        // would point the whole time. Flare ignores Control beside Command.
+        if kind == TalkKind::Show
+            && keys.mods.contains(Modifiers::CONTROL)
+            && !keys.mods.intersects(Modifiers::META | Modifiers::SUPER)
+        {
+            return Some("errors.talkComboPoints");
+        }
+        None
+    }
+
+    /// Registers exactly the combinations that listen now. A changed key, or
+    /// Do turned off, gives the old one back to other apps. After launch, never
+    /// call it on the main thread: registering waits for that thread, and so
+    /// would a second caller waiting for `SYNCING` there.
+    pub(crate) fn sync(app: &AppHandle) -> Result<(), String> {
+        let _one = SYNCING.lock();
+        let wanted = super::listening_keys(app).map(shortcut);
+        let mut result = Ok(());
+        // Give back first: one kind may take what another let go.
+        for (i, want) in wanted.iter().enumerate() {
+            let old = HELD.lock()[i].map(|(keys, _)| keys);
+            if old.is_some() && old != *want {
+                HELD.lock()[i] = None;
+                DOWN[i].store(false, Ordering::SeqCst);
+                if let Some(old) = old {
+                    let _ = app.global_shortcut().unregister(old);
+                }
+            }
+        }
+        for (i, want) in wanted.iter().enumerate() {
+            let Some(keys) = *want else { continue };
+            if HELD.lock()[i].is_some() {
+                continue;
+            }
+            match app.global_shortcut().register(keys) {
+                Ok(()) => HELD.lock()[i] = Some((keys, Instant::now())),
+                Err(err) => {
+                    tracing::warn!("talk key combination unavailable: {err}");
+                    result = Err(crate::i18n::t("errors.talkComboTaken"));
+                }
+            }
+        }
+        result
+    }
+
+    /// Whether a talk key uses `keys`, so no other shortcut takes them.
+    pub(crate) fn uses(app: &AppHandle, keys: Shortcut) -> bool {
+        super::listening_keys(app).into_iter().any(|key| shortcut(key) == Some(keys))
+    }
+
+    /// A press or release from the shortcut registry; true when it was a talk
+    /// key's, or came while Settings waits for one.
+    pub(crate) fn on_shortcut(keys: &Shortcut, pressed: bool) -> bool {
+        if pressed && super::capturing_key() {
+            CLIPYS_OWN.store(true, Ordering::SeqCst);
+            return true;
+        }
+        let held = *HELD.lock();
+        let Some((i, since)) = held
+            .iter()
+            .enumerate()
+            .find_map(|(i, one)| one.filter(|(own, _)| own == keys).map(|(_, since)| (i, since)))
+        else {
+            return false;
+        };
+        DOWN[i].store(pressed && since.elapsed() >= SETTLE, Ordering::SeqCst);
+        true
+    }
+
+    /// One reading of kind `i`'s combination.
+    pub(super) fn read(i: usize, escape: bool) -> TalkKeys {
+        TalkKeys {
+            trigger: DOWN[i].load(Ordering::SeqCst),
+            escape,
+            ..TalkKeys::default()
+        }
+    }
+
+    /// Another kind's combination is down: a talk key that is part of it is
+    /// not being pressed on its own.
+    pub(super) fn others_down(i: usize) -> bool {
+        DOWN.iter().enumerate().any(|(j, down)| j != i && down.load(Ordering::SeqCst))
     }
 }
 
@@ -2613,7 +2912,7 @@ mod mac {
     fn read_keys(key: TalkKey, in_take: bool) -> TalkKeys {
         let flags = flags();
         let (trigger, chord) = match key {
-            TalkKey::Off => (false, false),
+            TalkKey::Off | TalkKey::Combo(_) => (false, false),
             TalkKey::Fn => (down(KVK_FUNCTION) || flags & FN_FLAG != 0, false),
             TalkKey::Function(_) => (key.keycode().is_some_and(down), false),
             modifier => modifier_keys(modifier, flags).unwrap_or((false, false)),
@@ -2684,12 +2983,7 @@ mod mac {
                     .collect();
                 match captured_key(flags(), down(KVK_FUNCTION), &keys) {
                     Some(now) => {
-                        seen = match (seen, now) {
-                            (None, now) => Some(now),
-                            (Some(Ok(a)), Ok(b)) if a == b => Some(Ok(a)),
-                            // Two keys together: a combination, not one key.
-                            _ => Some(Err(())),
-                        };
+                        seen = Some(pressed_so_far(seen, now));
                     }
                     None => {
                         if let Some(pressed) = seen {
@@ -2739,14 +3033,23 @@ mod mac {
                 // While a take runs, only its own key acts; the other is
                 // ignored until let go (Control points during a show take).
                 if running.is_some_and(|k| k != kind) {
-                    trackers[i].hold_off();
+                    // A combination is meant whenever it is pressed: Control+D
+                    // with Control as another talk key may start that take
+                    // first, and begins its own once that one is thrown away.
+                    if !matches!(keys[i], TalkKey::Combo(_)) {
+                        trackers[i].hold_off();
+                    }
                     spaces[i] = None;
                     continue;
                 }
                 reconcile(&app, &mut trackers[i]);
                 let in_take = session_kind() == Some(kind);
                 let now_ms = clock.elapsed().as_millis() as u64;
-                let mut read = read_keys(keys[i], in_take);
+                let mut read = match keys[i] {
+                    TalkKey::Combo(_) => combo::read(i, in_take && down(KVK_ESCAPE)),
+                    key => read_keys(key, in_take),
+                };
+                read.other_key |= combo::others_down(i);
                 // Fetch ScreenCaptureKit's content list while the Show key
                 // is down, so the take that may follow starts warm.
                 if kind == TalkKind::Show && read.trigger && !in_take {
@@ -2778,7 +3081,7 @@ mod mac {
                             tracing::info!(?mode, ?kind, "talk take starting");
                             super::tip_triggers::take_started(&app, kind, mode, keys[0]);
                             for (other, tracker) in trackers.iter_mut().enumerate() {
-                                if other != i {
+                                if other != i && !matches!(keys[other], TalkKey::Combo(_)) {
                                     tracker.hold_off();
                                 }
                             }
@@ -3761,11 +4064,7 @@ mod win {
                 let held: Vec<u16> = vk::KEYS.filter(|code| down(*code)).collect();
                 match win_captured_key(&held) {
                     Some(now) => {
-                        seen = match (seen, now) {
-                            (None, now) => Some(now),
-                            (Some(Ok(a)), Ok(b)) if a == b => Some(Ok(a)),
-                            _ => Some(Err(())),
-                        };
+                        seen = Some(pressed_so_far(seen, now));
                     }
                     None => {
                         if let Some(pressed) = seen {
@@ -3821,14 +4120,23 @@ mod win {
                 // While a take runs, only its own key acts; the other is
                 // ignored until let go (Ctrl pointing during a show take).
                 if running.is_some_and(|k| k != kind) {
-                    trackers[i].hold_off();
+                    // A combination is meant whenever it is pressed: Control+D
+                    // with Control as another talk key may start that take
+                    // first, and begins its own once that one is thrown away.
+                    if !matches!(keys[i], TalkKey::Combo(_)) {
+                        trackers[i].hold_off();
+                    }
                     spaces[i] = None;
                     continue;
                 }
                 reconcile(&app, &mut trackers[i]);
                 let in_take = session_kind() == Some(kind);
                 let now_ms = clock.elapsed().as_millis() as u64;
-                let mut read = win_read_keys(keys[i], in_take, down);
+                let mut read = match keys[i] {
+                    TalkKey::Combo(_) => combo::read(i, in_take && down(vk::ESCAPE)),
+                    key => win_read_keys(key, in_take, down),
+                };
+                read.other_key |= combo::others_down(i);
                 // A swallowed Esc or Space never reaches `GetAsyncKeyState`.
                 read.escape |= in_take && swallowed_escape();
                 read.space |= space_hands_free(keys[i]) && spaces[i].as_ref().is_some_and(|f| f.pressed());
@@ -3853,7 +4161,7 @@ mod win {
                             tracing::info!(?mode, ?kind, "talk take starting");
                             super::tip_triggers::take_started(&app, kind, mode, keys[0]);
                             for (other, tracker) in trackers.iter_mut().enumerate() {
-                                if other != i {
+                                if other != i && !matches!(keys[other], TalkKey::Combo(_)) {
                                     tracker.hold_off();
                                 }
                             }
@@ -5240,19 +5548,19 @@ mod tests {
     }
 
     #[test]
-    fn option_shows_and_control_dictates_by_default() {
+    fn option_shows_and_fn_dictates_by_default() {
         assert_eq!(
             resolve_keys_from(None, None, MAC_DEFAULT_KEYS),
-            (TalkKey::Option, TalkKey::Control)
+            (TalkKey::Option, TalkKey::Fn)
         );
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        assert_eq!(resolve_keys(None, None), (TalkKey::Option, TalkKey::Control));
+        assert_eq!(resolve_keys(None, None), (TalkKey::Option, TalkKey::Fn));
         #[cfg(target_os = "linux")]
         assert_eq!(resolve_keys(None, None), LINUX_DEFAULT_KEYS);
-        // Someone who made Control their show key keeps it; dictation steps aside.
+        // Someone who made Fn their show key keeps it; dictation steps aside.
         assert_eq!(
-            resolve_keys(Some(TalkKey::Control), None),
-            (TalkKey::Control, TalkKey::Off)
+            resolve_keys_from(Some(TalkKey::Fn), None, MAC_DEFAULT_KEYS),
+            (TalkKey::Fn, TalkKey::Off)
         );
         assert_eq!(
             resolve_keys(Some(TalkKey::Fn), Some(TalkKey::Fn)),
@@ -5457,6 +5765,74 @@ mod tests {
         assert_eq!(captured_key(0x800100, false, &[]), Some(Ok(TalkKey::Fn)));
         assert_eq!(captured_key(0x100, false, &[96]), Some(Ok(TalkKey::Function(5))));
         assert_eq!(captured_key(0x100, false, &[]), None);
+    }
+
+    #[test]
+    fn a_function_key_pressed_with_fn_is_the_function_key() {
+        // F2 on a Mac laptop: Fn down, then F2, then both up in either order.
+        let fn_down = || captured_key(0x800100, true, &[]).unwrap();
+        let both = || captured_key(0x800100, true, &[120]).unwrap();
+        let f2 = || captured_key(0x100, false, &[120]).unwrap();
+        assert_eq!(both(), Ok(TalkKey::Function(2)));
+        for steps in [vec![fn_down(), both(), fn_down()], vec![fn_down(), both(), f2()], vec![f2()]] {
+            let seen = steps.into_iter().fold(None, |seen, now| Some(pressed_so_far(seen, now)));
+            assert_eq!(seen, Some(Ok(TalkKey::Function(2))));
+        }
+        // Fn alone is still Fn, and Fn with anything else is refused.
+        assert_eq!(pressed_so_far(Some(fn_down()), fn_down()), Ok(TalkKey::Fn));
+        assert_eq!(pressed_so_far(Some(Ok(TalkKey::Fn)), Ok(TalkKey::Control)), Err(()));
+        assert_eq!(pressed_so_far(Some(Err(())), f2()), Err(()));
+        assert_eq!(captured_key(0x800100, true, &[120, 0]), Some(Err(())));
+    }
+
+    #[test]
+    fn a_combination_is_one_key_in_one_spelling() {
+        let control_d = TalkKey::parse("Ctrl+KeyD").unwrap();
+        assert_eq!(control_d, TalkKey::Combo("Ctrl+KeyD"));
+        assert_eq!(TalkKey::parse("Control+KeyD"), Some(control_d));
+        assert_eq!(TalkKey::parse("Shift+Alt+F2"), TalkKey::parse("Alt+Shift+F2"));
+        assert_eq!(TalkKey::parse("Ctrl+Meta+KeyD"), Some(TalkKey::Combo("Meta+Ctrl+KeyD")));
+        assert_eq!(TalkKey::parse(control_d.as_str()), Some(control_d), "survives a restart");
+        for no in ["KeyD", "Ctrl", "Ctrl+", "Ctrl+Nope", "Hyper+KeyD", ""] {
+            assert_eq!(TalkKey::parse(no), None, "{no}");
+        }
+        // It shares no single key with the others: Control alone still dictates.
+        assert!(control_d.overlaps(control_d) && !control_d.overlaps(TalkKey::Control));
+        assert!(!space_hands_free(control_d));
+        // A saved combination is read back on Windows and Linux too.
+        assert_eq!(windows_keys(None, Some(control_d)).1, control_d);
+        assert_eq!(linux_keys(None, Some(control_d)).1, control_d);
+    }
+
+    #[test]
+    fn combinations_that_type_or_point_are_refused() {
+        let why = |keys: &str, kind| combo::refusal(TalkKey::parse(keys).unwrap(), kind);
+        for kind in [TalkKind::Show, TalkKind::Dictate, TalkKind::Do] {
+            assert_eq!(why("Shift+KeyD", kind), Some("errors.talkComboTypes"));
+            assert_eq!(why("Shift+F2", kind), None);
+            assert_eq!(why("Alt+Shift+KeyD", kind), None);
+            assert_eq!(why("Meta+Ctrl+KeyD", kind), None);
+        }
+        assert_eq!(why("Ctrl+KeyD", TalkKind::Do), None);
+        assert_eq!(why("Ctrl+KeyD", TalkKind::Dictate), None);
+        assert_eq!(why("Ctrl+KeyD", TalkKind::Show), Some("errors.talkComboPoints"));
+    }
+
+    #[test]
+    fn a_held_combination_starts_and_stops_a_take() {
+        let mut tracker = TalkTracker::for_kind(TalkKind::Do);
+        let held = TalkKeys { trigger: true, ..TalkKeys::default() };
+        assert_eq!(tracker.update(held, 0), None);
+        assert_eq!(tracker.update(held, HOLD_START_MS), Some(TalkAction::Start(TalkMode::Hold)));
+        assert_eq!(tracker.update(TalkKeys::default(), 2_000), Some(TalkAction::Stop));
+    }
+
+    #[test]
+    fn an_update_keeps_control_for_people_who_dictate_with_it() {
+        assert_eq!(earlier_dictate_key(false, true, false), Some(TalkKey::Control));
+        assert_eq!(earlier_dictate_key(false, false, false), None, "a new install gets Fn");
+        assert_eq!(earlier_dictate_key(false, true, true), None, "a chosen key stays");
+        assert_eq!(earlier_dictate_key(true, true, false), None, "asked once, so a reset gives Fn");
     }
 
     #[test]

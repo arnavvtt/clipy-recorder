@@ -475,7 +475,8 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, shortcut, event| {
-                    if event.state() != ShortcutState::Pressed {
+                    let pressed = event.state() == ShortcutState::Pressed;
+                    if talk::combo::on_shortcut(shortcut, pressed) || !pressed {
                         return;
                     }
                     if recorder_actions::handle(app, shortcut) { return; }
@@ -503,6 +504,7 @@ pub fn run() {
             camera_effects::read_camera_background,
             recorder_actions::get_recorder_shortcuts,
             recorder_actions::set_recorder_shortcut,
+            recorder_actions::reset_shortcuts,
             recorder_actions::show_screenshot_panel,
             notes_window::show_notes_window,
             clipboard_history::get_clipboard_history,

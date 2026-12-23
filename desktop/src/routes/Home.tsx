@@ -89,6 +89,7 @@ import {
   stageUpdateInBackground,
   startRecording,
   stopRecording,
+  resetShortcuts,
   updateHotkey,
   updateOpenLocalArec,
   updateCameraLook,
@@ -2967,6 +2968,15 @@ export default function Home({ user, onCloud, initialLocal = false, onUseWithout
         onHotkeyChange: async (hotkey) => {
           await updateHotkey(hotkey);
           setAppSettings((prev) => (prev ? { ...prev, hotkey } : prev));
+        },
+        onResetShortcuts: async () => {
+          try {
+            await resetShortcuts();
+          } finally {
+            // A key another app holds is still saved as the default.
+            const { hotkey } = await getAppSettings();
+            setAppSettings((prev) => (prev ? { ...prev, hotkey } : prev));
+          }
         },
         showInDock: appSettings.showInDock,
         onShowInDock: async (enabled) => {

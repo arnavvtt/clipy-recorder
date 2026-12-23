@@ -159,11 +159,11 @@
       "micStoppedWindows": "未检测到麦克风输入。你的麦克风已停止发送音频。请确认它已连接，或选择其他输入设备。",
       "micStartFailedLinux": "Clipy 无法启动你的麦克风，因此这段录制没有麦克风声音。请确认麦克风已连接，且未在声音设置中静音，或选择其他麦克风。",
       "micSilentLinux": "未检测到麦克风输入。请确认麦克风没有在声音设置中静音，或选择其他输入设备。",
-      "talkKeyUnsupported": "请单独使用一个按键：Option、右 Option、Control、Fn、右 Shift 或 F1 到 F20。按住字母键会输入文字，而 Command 会让 Control 无法高亮。",
+      "talkKeyUnsupported": "这个按键不能单独使用。请按 Fn、Option、右 Option、Control、右 Shift 或 F1 到 F20，或按 Control+D 这样的组合键。在笔记本上，按住 Fn 再按 F1 到 F12。",
       "dictationMicUnavailable": "无法打开麦克风。请检查 Clipy 录制设置中选择的麦克风，以及系统设置的隐私与安全性中的麦克风权限。",
       "talkKeyInUse": "这个按键已被另一种录制使用（Option 也包含右 Option）。请换一个按键，或先在那里清除它。",
       "dictationMicUnavailableWindows": "无法打开麦克风。请检查 Clipy 录制设置中选择的麦克风，并确认 Windows 设置的隐私和安全性、麦克风中已开启麦克风访问。",
-      "talkKeyUnsupportedWindows": "请单独使用一个按键：Ctrl、右 Ctrl、右 Shift 或 F1 到 F20。按住字母键会输入文字，松开 Alt 会打开应用的菜单，而 Windows 键属于 Win+H 等 Windows 快捷键。",
+      "talkKeyUnsupportedWindows": "这个按键不能单独使用。请按 Ctrl、右 Ctrl、右 Shift 或 F1 到 F20，或按 Ctrl+Alt+D 这样的组合键。单独按 Alt 会打开应用菜单，而 Windows 键属于 Windows。",
       "waylandNoPortalLinux": "Clipy 通过桌面的屏幕共享门户录制 Wayland，而当前会话没有该门户。请安装 xdg-desktop-portal 以及适用于你桌面的后端（xdg-desktop-portal-gnome、-kde、-wlr 或 -hyprland）并重新登录，或在登录界面选择“X11”或“Xorg”会话。",
       "x11NoDisplayLinux": "Clipy 无法连接到你的 X11 显示器，因此无法录制屏幕。请从你的桌面会话中启动 Clipy（必须设置 DISPLAY），然后重试。",
       "waylandPickWindowLinux": "在 Wayland 上，窗口需要在系统对话框中选择。请选择“在系统对话框中选择”，然后在那里选取窗口。",
@@ -182,7 +182,7 @@
       "noGraphicalSessionLinux": "未找到图形会话（WAYLAND_DISPLAY 和 DISPLAY 均未设置）。请在你的桌面会话中启动 Clipy。",
       "cameraPermissionLinux": "Clipy 无法打开摄像头。请确认你的用户可以使用视频设备（在大多数系统上为“video”组），然后重试。",
       "cameraBusyLinux": "摄像头正被另一个应用使用。请在该应用中关闭摄像头，然后重试。",
-      "talkKeyUnsupportedLinux": "请单独使用一个按键：Ctrl、右 Ctrl、右 Shift 或 F1 到 F20。按住字母键会输入文字，松开 Alt 会打开应用的菜单，而 Super 键属于你桌面的快捷键。",
+      "talkKeyUnsupportedLinux": "这个按键不能单独使用。请按 Ctrl、右 Ctrl、右 Shift 或 F1 到 F20，或按 Ctrl+Alt+D 这样的组合键。单独按 Alt 会打开应用菜单，而 Super 键属于你的桌面。",
       "dictationMicUnavailableLinux": "无法打开麦克风。请检查 Clipy 录制设置中选择的麦克风，并确认它未在声音设置中静音。",
       "localUploadBusyRecording": "请先完成当前录制，再上传这一个。",
       "localUploadBusyUpload": "另一个上传仍在进行。请等它完成后再试。",
@@ -207,7 +207,12 @@
       "doInstalling": "辅助应用已在安装中。",
       "doInstallFailed": "辅助应用未能安装：{reason}",
       "doNotYourClick": "请用你自己的鼠标点击 Allow。其他应用发送的点击无效。",
-      "doNoRecording": "此任务在你的资源库中没有录制。"
+      "doNoRecording": "此任务在你的资源库中没有录制。",
+      "talkComboInUse": "Clipy 已在使用这个组合键。请换一个，或先在那里清除它。",
+      "talkComboTypes": "Shift 加字母或数字会输入字符。请加上 Control、Option、Command 或 Alt，或用 Shift 加 F1 到 F20。",
+      "talkComboPoints": "演示时按住 Control 是用来指示的。请为 Show 选择不含 Control 的组合键。",
+      "talkComboTaken": "另一个应用正在使用这个组合键。请换一个。",
+      "shortcutsBusy": "请先说完，再重置快捷键。"
     },
     "sources": {
       "chooseInSystemDialogLinux": "在系统对话框中选择"
@@ -633,7 +638,16 @@
     "clearLabel": "清除快捷键",
     "clear": "清除",
     "startStop": "开始 / 停止",
-    "worksAnywhere": "随处可用"
+    "worksAnywhere": "随处可用",
+    "needsModifier": "请给这个按键加上 Command、Control 或 Option。",
+    "needsModifierPc": "请给这个按键加上 Ctrl 或 Alt。",
+    "reset": {
+      "action": "恢复默认设置",
+      "hint": "把所有快捷键恢复成 Clipy 最初的设置。",
+      "ask": "这会替换你选择的快捷键。要继续吗？",
+      "confirm": "恢复",
+      "cancel": "取消"
+    }
   },
   "effects": {
     "title": "效果",

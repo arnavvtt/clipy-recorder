@@ -286,7 +286,11 @@ export default function Library() {
     // One asked for before the list has it is waited for; one that was here
     // and went (deleted, expired) gives way to the first.
     const left = gone && seen.current === selectedId;
-    if ((selectedId === null || left) && firstId) setSelectedId(firstId);
+    if ((selectedId === null || left) && firstId) {
+      // It is in the list now, even if the next listing lands first.
+      seen.current = firstId;
+      setSelectedId(firstId);
+    }
   }, [selectedId, gone, firstId, setSelectedId]);
   const total = (rows ?? []).reduce((sum, row) => sum + row.bytes, 0);
 
