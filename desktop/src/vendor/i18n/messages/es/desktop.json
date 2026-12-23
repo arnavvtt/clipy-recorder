@@ -332,7 +332,7 @@
     },
     "reduceNoise": {
       "title": "Reducir ruido de fondo",
-      "subtitle": "Baja el ruido constante del ambiente, como un ventilador o el aire acondicionado. Desactivado hasta que lo actives.",
+      "subtitle": "Baja el ruido constante del ambiente, como un ventilador o el aire acondicionado.",
       "needsMic": "Disponible cuando el micrófono está activado"
     },
     "cameraEffects": {
@@ -410,11 +410,13 @@
     },
     "recordingControls": {
       "title": "Controles de grabación",
-      "subtitle": "El dock flotante junto a tu captura. Desactivado, graba sin mostrarse; detén con el atajo o desde aquí."
+      "subtitle": "El dock flotante junto a tu captura.",
+      "more": "Cuando está desactivado, Clipy graba sin mostrarlo. Detén con el atajo o desde aquí."
     },
     "annotate": {
       "title": "Anotar antes de copiar",
-      "subtitle": "Abre cada captura en el editor para añadir flechas, recuadros, texto o un ocultado. Desactivado: la captura se copia al instante."
+      "subtitle": "Abre primero cada captura en el editor.",
+      "more": "Añade ahí flechas, recuadros, texto o un ocultado. Cuando está desactivado, la captura se copia al instante."
     },
     "clipboardHistory": "Historial del portapapeles",
     "clipboardClash": "{app} también se abre con {hotkey}, así que puede quedarse con la tecla en lugar de Clipy. Desinstala {app} o elige otra tecla para Portapapeles en Atajos.",
@@ -431,7 +433,8 @@
     },
     "openArec": {
       "title": "Abrir el AREC cuando esté listo",
-      "subtitle": "Las grabaciones locales se abren en el visor en cuanto terminan. Desactivado: no se abre ninguna ventana, pero la ruta del AREC se copia igualmente, lista para pegar en tu agente."
+      "subtitle": "Las grabaciones locales se abren en el visor en cuanto terminan.",
+      "more": "Cuando está desactivado, no se abre ninguna ventana. La ruta del AREC se copia igualmente, lista para pegar en tu agente."
     },
     "links": {
       "recordings": "Tus grabaciones",
@@ -470,7 +473,8 @@
       },
       "overlay": {
         "title": "Mostrar un panel de depuración en las grabaciones",
-        "subtitle": "Un pequeño panel en la esquina superior de lo que grabas muestra datos en vivo de la grabación, como la velocidad de fotogramas, el audio, la subida y la memoria, y queda grabado con ella."
+        "subtitle": "Un pequeño panel con datos en vivo que se graba con tu pantalla.",
+        "more": "Está en la esquina superior de lo que grabas y muestra la velocidad de fotogramas, el audio, la subida y la memoria."
       },
       "footer": {
         "mac": "Una grabación de una sola ventana nunca los muestra. Graba la pantalla o un área.",
@@ -545,7 +549,8 @@
   },
   "ui": {
     "back": "Atrás",
-    "more": "Más"
+    "more": "Más",
+    "moreInfo": "Más información"
   },
   "camera": {
     "touchUp": {

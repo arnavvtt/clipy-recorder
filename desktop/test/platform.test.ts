@@ -88,7 +88,7 @@ describe("platform words", () => {
       expect(text).not.toMatch(/\bMac\b|macOS|\bPC\b|Finder|Explorer|System Settings|⌘/);
     }
     // The Windows lines Linux shares name the device instead of saying "PC".
-    expect(en.settings.transcription.introWindows).toContain("{device}");
+    expect(en.settings.transcription.moreWindows).toContain("{device}");
     expect(en.modelNotice.downloadingBodyWindows).toContain("{device}");
     expect(en.modelNotice.finishedWindows).toContain("{device}");
     expect(en.local.preferences.transcription.windowsSubtitle).toContain("{device}");

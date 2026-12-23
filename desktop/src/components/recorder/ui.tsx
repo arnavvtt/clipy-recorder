@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useTranslations } from "use-intl";
 
 export type IconName =
@@ -322,11 +323,143 @@ export function Switch({
   );
 }
 
-/** Settings row: optional icon tile, title + subtitle, trailing control, optional body. */
+/** Keeps the gap between the icon and its text crossable by the pointer. */
+const TIP_CLOSE_DELAY_MS = 120;
+const TIP_WIDTH = 280;
+const TIP_EDGE = 8;
+
+/**
+ * The longer explanation of a setting, behind a small info icon beside its
+ * name. Opens on hover, on keyboard focus and on a click (which keeps it
+ * open), and closes with Escape. Drawn over the whole window in fixed
+ * position, so the scrolling pane it sits in cannot cut it off.
+ */
+export function InfoTip({ text, labelledBy }: { text: string | string[]; labelledBy?: string }) {
+  const t = useTranslations("desktop.ui");
+  const id = useId();
+  const button = useRef<HTMLButtonElement | null>(null);
+  const tip = useRef<HTMLDivElement | null>(null);
+  const timer = useRef<number | undefined>(undefined);
+  const pinned = useRef(false);
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
+
+  const show = () => {
+    window.clearTimeout(timer.current);
+    setOpen(true);
+  };
+  const hide = () => {
+    window.clearTimeout(timer.current);
+    pinned.current = false;
+    setOpen(false);
+  };
+  const hideSoon = () => {
+    if (pinned.current) return;
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => {
+      if (document.activeElement !== button.current) hide();
+    }, TIP_CLOSE_DELAY_MS);
+  };
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const place = () => {
+    const anchor = button.current?.getBoundingClientRect();
+    const box = tip.current?.getBoundingClientRect();
+    if (!anchor || !box) return;
+    const below = anchor.bottom + 6;
+    const fitsBelow = below + box.height <= window.innerHeight - TIP_EDGE;
+    setAt({
+      left: Math.max(TIP_EDGE, Math.min(anchor.left - 12, window.innerWidth - TIP_WIDTH - TIP_EDGE)),
+      top: fitsBelow ? below : Math.max(TIP_EDGE, anchor.top - box.height - 6),
+    });
+  };
+  useLayoutEffect(() => {
+    if (open) place();
+    else setAt(null);
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      // Escape closes the text, not the window or sheet behind it.
+      event.stopPropagation();
+      hide();
+    };
+    const onPress = (event: MouseEvent) => {
+      const target = event.target as Node;
+      if (!button.current?.contains(target) && !tip.current?.contains(target)) hide();
+    };
+    // Moving to the icon with Tab can scroll the pane, so the text follows.
+    const onScroll = (event: Event) => {
+      if (!tip.current?.contains(event.target as Node)) place();
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("mousedown", onPress);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", hide);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("mousedown", onPress);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", hide);
+    };
+  }, [open]);
+
+  const paragraphs = (Array.isArray(text) ? text : [text]).filter(Boolean);
+  if (paragraphs.length === 0) return null;
+  return (
+    <>
+      <button
+        ref={button}
+        id={`${id}-button`}
+        type="button"
+        aria-label={t("moreInfo")}
+        aria-labelledby={labelledBy ? `${id}-button ${labelledBy}` : undefined}
+        aria-describedby={open ? `${id}-tip` : undefined}
+        onMouseEnter={show}
+        onMouseLeave={hideSoon}
+        onFocus={show}
+        onBlur={hide}
+        onClick={() => {
+          pinned.current = true;
+          show();
+        }}
+        className="-my-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-ink-muted hover:bg-row hover:text-ink-text"
+      >
+        <Icon name="info" size={15} />
+      </button>
+      {open &&
+        createPortal(
+          <div
+            ref={tip}
+            id={`${id}-tip`}
+            role="tooltip"
+            onMouseEnter={show}
+            onMouseLeave={hideSoon}
+            style={{ width: TIP_WIDTH, left: at?.left ?? 0, top: at?.top ?? 0, visibility: at ? "visible" : "hidden" }}
+            className="fixed z-[100] max-h-[60vh] space-y-1.5 overflow-y-auto rounded-xl border border-subtle bg-surface px-3.5 py-3 text-[12.5px] font-normal leading-snug text-ink-text shadow-pop"
+          >
+            {paragraphs.map((paragraph) => (
+              <p key={paragraph}>{paragraph}</p>
+            ))}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/**
+ * Settings row: optional icon tile, title + subtitle, trailing control,
+ * optional body. Keep `subtitle` to one short line; what else there is to say
+ * goes in `more`, behind the info icon.
+ */
 export function SettingRow({
   icon,
   title,
   subtitle,
+  more,
   trailing,
   children,
   disabled,
@@ -334,6 +467,7 @@ export function SettingRow({
   icon?: IconName;
   title: ReactNode;
   subtitle?: string;
+  more?: string | string[];
   trailing?: ReactNode;
   children?: ReactNode;
   disabled?: boolean;
@@ -349,7 +483,10 @@ export function SettingRow({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <div id={id} className="text-[17px] font-semibold leading-tight text-ink-text">{title}</div>
+          <div className="flex items-center gap-1">
+            <div id={id} className="min-w-0 text-[17px] font-semibold leading-tight text-ink-text">{title}</div>
+            {more && <InfoTip text={more} labelledBy={id} />}
+          </div>
           {subtitle && <div id={description} className="mt-0.5 text-[13px] leading-snug text-ink-secondary">{subtitle}</div>}
         </div>
         {trailing && (
@@ -368,8 +505,14 @@ export function Badge({ children }: { children: ReactNode }) {
   return <span className="shrink-0 rounded-full bg-spark-50 px-2 py-0.5 text-[11px] font-bold text-[#9A6400]">{children}</span>;
 }
 
-export function SectionTitle({ children }: { children: ReactNode }) {
-  return <h2 className="px-5 pb-2 pt-5 text-[19px] font-bold text-ink-text">{children}</h2>;
+export function SectionTitle({ children, more }: { children: ReactNode; more?: string | string[] }) {
+  const id = useId();
+  return (
+    <div className="flex items-center gap-1 px-5 pb-2 pt-5">
+      <h2 id={id} className="min-w-0 text-[19px] font-bold text-ink-text">{children}</h2>
+      {more && <InfoTip text={more} labelledBy={id} />}
+    </div>
+  );
 }
 
 /** Back arrow + title, shared by every sub-screen. */

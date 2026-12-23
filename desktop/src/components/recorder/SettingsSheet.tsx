@@ -551,6 +551,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
             <SettingRow
               title={t("recordingControls.title")}
               subtitle={t("recordingControls.subtitle")}
+              more={t("recordingControls.more")}
               trailing={
                 <Switch
                   checked={p.showRecordingControls}
@@ -565,6 +566,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
             <SettingRow
               title={t("annotate.title")}
               subtitle={t("annotate.subtitle")}
+              more={t("annotate.more")}
               trailing={
                 <Switch
                   checked={p.screenshotEditor}
@@ -575,18 +577,21 @@ export function SettingsSheet(p: SettingsSheetProps) {
               }
             />
 
-            <SectionTitle>{t("sections.recordingsOnDevice", { device: deviceName })}</SectionTitle>
-            <div className="flex gap-3 px-5 pb-2">
-              <span className="mt-0.5 shrink-0 text-ink-secondary">
-                <Icon name="info" size={18} />
-              </span>
-              <p className="text-[12px] leading-snug text-ink-secondary">
-                {retentionDays !== null && (retentionDays === 0
-                  ? t(LOCAL_EDITION ? "localEditionInfoNever" : "localInfoNever", { device: deviceName })
-                  : t(LOCAL_EDITION ? "localEditionInfo" : "localInfo", { device: deviceName, days: retentionDays }))}
-                {!LOCAL_EDITION && isWindows && ` ${t("localInfoWindows")}`}
-              </p>
-            </div>
+            <SectionTitle
+              more={
+                retentionDays === null
+                  ? undefined
+                  : retentionDays === 0
+                    ? t(LOCAL_EDITION ? "localEditionInfoNever" : "localInfoNever", { device: deviceName })
+                    : t(LOCAL_EDITION ? "localEditionInfo" : "localInfo", { device: deviceName, days: retentionDays })
+              }
+            >
+              {t("sections.recordingsOnDevice", { device: deviceName })}
+            </SectionTitle>
+            {/* What leaves the computer stays in sight, not behind the icon. */}
+            {!LOCAL_EDITION && isWindows && (
+              <p className="-mt-1 px-5 pb-2 text-[12px] leading-snug text-ink-secondary">{t("localInfoWindows")}</p>
+            )}
             {retentionDays !== null && (
               <SettingRow
                 title={t("retention.title")}
@@ -610,6 +615,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
             <SettingRow
               title={t("openArec.title")}
               subtitle={t("openArec.subtitle")}
+              more={t("openArec.more")}
               trailing={
                 <Switch
                   checked={p.openLocalArec}

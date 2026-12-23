@@ -25,7 +25,7 @@ import {
 import { useDesktopT } from "../../lib/messages";
 import { isMacOS } from "../../lib/platform";
 import { inlineKeyLabel } from "../tips/tipKeys";
-import { Icon, Switch } from "./ui";
+import { Icon, InfoTip, Switch } from "./ui";
 
 const PILL =
   "shrink-0 rounded-full border border-strong px-3.5 py-1.5 text-[13px] font-semibold text-ink-text transition-colors hover:border-flash-500/50 hover:bg-flash-500/10 hover:text-flash-600 disabled:opacity-50";
@@ -500,9 +500,12 @@ export function ShortcutsEditor({
           );
         })}
       {talk?.supported && (
-        <p className="px-5 pb-2 text-[12px] leading-snug text-ink-secondary">
-          {talk.platform !== "mac" ? t("talk.howToWindows") : t("talk.howTo")}
-        </p>
+        <div className="flex items-center gap-1 px-5 pb-2">
+          <p id={`${id}-how-to`} className="text-[12px] leading-snug text-ink-secondary">
+            {talk.platform !== "mac" ? t("talk.howToWindows") : t("talk.howTo")}
+          </p>
+          <InfoTip text={talk.platform !== "mac" ? t("talk.howToWindowsMore") : t("talk.howToMore")} labelledBy={`${id}-how-to`} />
+        </div>
       )}
       {/* Only when they apply: macOS's own use of Fn, and its dictation
           shortcut on a double Control press. */}
@@ -526,7 +529,10 @@ export function ShortcutsEditor({
       {talk?.supported && talk.pauseMediaSupported && (
         <div className={`flex items-center gap-3 px-5 py-2 ${talk.key === "off" && talk.dictateKey === "off" ? "opacity-50" : ""}`}>
           <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-semibold leading-tight text-ink-text">{tTalk("pauseMedia.title")}</div>
+            <div className="flex items-center gap-1">
+              <div id={`${id}-pause-media`} className="text-[14px] font-semibold leading-tight text-ink-text">{tTalk("pauseMedia.title")}</div>
+              <InfoTip text={tTalk("pauseMedia.more")} labelledBy={`${id}-pause-media`} />
+            </div>
             <div className="text-[11px] leading-snug text-ink-secondary">{tTalk("pauseMedia.subtitle")}</div>
           </div>
           <Switch
@@ -540,7 +546,10 @@ export function ShortcutsEditor({
       {talk?.supported && (
         <div className={`flex items-center gap-3 px-5 py-2 ${talk.key === "off" && talk.dictateKey === "off" ? "opacity-50" : ""}`}>
           <div className="min-w-0 flex-1">
-            <div className="text-[14px] font-semibold leading-tight text-ink-text">{tTalk("sounds.title")}</div>
+            <div className="flex items-center gap-1">
+              <div id={`${id}-sounds`} className="text-[14px] font-semibold leading-tight text-ink-text">{tTalk("sounds.title")}</div>
+              <InfoTip text={tTalk("sounds.more")} labelledBy={`${id}-sounds`} />
+            </div>
             <div className="text-[11px] leading-snug text-ink-secondary">{tTalk("sounds.subtitle")}</div>
           </div>
           <Switch

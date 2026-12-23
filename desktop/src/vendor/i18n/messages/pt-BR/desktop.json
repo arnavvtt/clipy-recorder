@@ -332,7 +332,7 @@
     },
     "reduceNoise": {
       "title": "Reduzir ruído de fundo",
-      "subtitle": "Diminui ruídos constantes do ambiente, como ventilador ou ar-condicionado. Desativado até você ativar.",
+      "subtitle": "Diminui ruídos constantes do ambiente, como ventilador ou ar-condicionado.",
       "needsMic": "Disponível quando o microfone está ligado"
     },
     "cameraEffects": {
@@ -410,11 +410,13 @@
     },
     "recordingControls": {
       "title": "Controles de gravação",
-      "subtitle": "O dock flutuante ao lado da sua captura. Desativado, grava sem aparecer; pare pelo atalho ou por aqui."
+      "subtitle": "O dock flutuante ao lado da sua captura.",
+      "more": "Quando está desativado, o Clipy grava sem mostrá-lo. Pare pelo atalho ou por aqui."
     },
     "annotate": {
       "title": "Anotar antes de copiar",
-      "subtitle": "Abre cada captura de tela no editor para adicionar setas, caixas, texto ou uma tarja. Desativado: a captura é copiada na hora."
+      "subtitle": "Abre cada captura de tela no editor primeiro.",
+      "more": "Adicione setas, caixas, texto ou uma tarja por lá. Quando está desativado, a captura é copiada na hora."
     },
     "clipboardHistory": "Histórico da área de transferência",
     "clipboardClash": "{app} também abre com {hotkey}, então pode receber a tecla no lugar do Clipy. Desinstale o {app} ou escolha outra tecla para Área de transferência em Atalhos.",
@@ -431,7 +433,8 @@
     },
     "openArec": {
       "title": "Abrir o AREC quando estiver pronto",
-      "subtitle": "As gravações locais abrem no visualizador assim que terminam. Desativado: nenhuma janela, mas o caminho do AREC é copiado de qualquer forma, pronto para colar no seu agente."
+      "subtitle": "As gravações locais abrem no visualizador assim que terminam.",
+      "more": "Quando está desativado, nenhuma janela abre. O caminho do AREC é copiado de qualquer forma, pronto para colar no seu agente."
     },
     "links": {
       "recordings": "Suas gravações",
@@ -470,7 +473,8 @@
       },
       "overlay": {
         "title": "Mostrar um painel de depuração nas gravações",
-        "subtitle": "Um pequeno painel no canto superior do que você grava mostra dados ao vivo da gravação, como taxa de quadros, áudio, envio e memória, e é gravado junto com ela."
+        "subtitle": "Um pequeno painel com dados ao vivo, gravado junto com a sua tela.",
+        "more": "Fica no canto superior do que você grava e mostra taxa de quadros, áudio, envio e memória."
       },
       "footer": {
         "mac": "Uma gravação de uma única janela nunca os mostra. Grave a tela ou uma área.",
@@ -545,7 +549,8 @@
   },
   "ui": {
     "back": "Voltar",
-    "more": "Mais"
+    "more": "Mais",
+    "moreInfo": "Mais informações"
   },
   "camera": {
     "touchUp": {

@@ -193,6 +193,7 @@ export function AdvancedTab() {
       <SettingRow
         title={t("overlay.title")}
         subtitle={t("overlay.subtitle")}
+        more={t("overlay.more")}
         disabled={!enabled}
         trailing={
           <Switch

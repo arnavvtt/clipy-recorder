@@ -74,6 +74,7 @@ export function DictationLanguage() {
       <SettingRow
         title={t("title")}
         subtitle={subtitle}
+        more={settings.language === "hi+en" ? t("moreMixed") : undefined}
         trailing={
           <InlineSelect<DictationLanguageId>
             value={settings.language}

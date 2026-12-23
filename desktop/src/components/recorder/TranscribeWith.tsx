@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 
 import {
@@ -12,7 +12,7 @@ import {
 import { TRANSCRIPTION_PROVIDERS, transcriptionProvider } from "../../edition-local/transcriptionProviders";
 import { getClipyTranscription, setClipyTranscription, type ClipyTranscriptionDto } from "../../lib/bridge";
 import { deviceName, hasAppleSpeech } from "../../lib/platform";
-import { Badge, Icon, InlineSelect, SectionTitle, type IconName } from "./ui";
+import { Badge, Icon, InfoTip, InlineSelect, SectionTitle, type IconName } from "./ui";
 
 /** Where speech becomes text for Dictate and Show. Signed in, recordings always use Clipy cloud. */
 export type Where = "device" | "clipy" | "key";
@@ -268,17 +268,19 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
         })}
       </div>
 
+      {/* One line on where the audio goes, always in sight; the rest is behind
+          the icon. */}
       <div className="mx-5 mt-3 rounded-2xl bg-row px-4 py-3 text-[12px] leading-snug text-ink-secondary">
         {where === "device" && (
-          <p>{hasAppleSpeech ? t(cloud ? "device.detailCloud" : "device.detail", { device: deviceName }) : t(cloud ? "device.detailPcCloud" : "device.detailPc", { device: deviceName })}</p>
+          <Detail
+            text={hasAppleSpeech ? t(cloud ? "device.detailCloud" : "device.detail", { device: deviceName }) : t(cloud ? "device.detailPcCloud" : "device.detailPc", { device: deviceName })}
+            more={[cloud ? t("device.moreCloud") : null, reason]}
+          />
         )}
         {where === "clipy" && (
-          <p>
-            {t("clipy.detail", { device: deviceName })} {fallback}
-          </p>
+          <Detail text={t("clipy.detail")} more={[t("clipy.more", { device: deviceName }), fallback, reason]} />
         )}
         {where === "clipy" && modelNote && <p className="mt-1.5">{modelNote}</p>}
-        {reason && where !== "key" && <p className="mt-1.5">{reason}</p>}
         {where === "key" && (
           <div className="space-y-2">
             <div className="flex items-center gap-2">
@@ -297,9 +299,10 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
               />
             </div>
             {providerInfo && (
-              <p>
-                {t(cloud ? "key.detailCloud" : "key.detail", { provider: providerInfo.name, host: providerInfo.host, device: deviceName })} {fallback}
-              </p>
+              <Detail
+                text={t(cloud ? "key.detailCloud" : "key.detail", { provider: providerInfo.name, host: providerInfo.host })}
+                more={[t(cloud ? "key.moreCloud" : "key.more", { device: deviceName }), fallback]}
+              />
             )}
             {providerInfo &&
               (keySaved && !replacing ? (
@@ -345,5 +348,17 @@ export function TranscribeWith({ onChange }: { onChange?: (where: Where) => void
         )}
       </div>
     </>
+  );
+}
+
+/** The line under the choice, with what else there is to know behind the icon. */
+function Detail({ text, more }: { text: string; more: Array<string | null> }) {
+  const id = useId();
+  const rest = more.filter((line): line is string => !!line);
+  return (
+    <div className="flex items-start gap-1">
+      <p id={id} className="min-w-0 flex-1">{text}</p>
+      {rest.length > 0 && <InfoTip text={rest} labelledBy={id} />}
+    </div>
   );
 }
