@@ -487,7 +487,6 @@ export function SettingsSheet(p: SettingsSheetProps) {
               onStopHotkeyChange={p.onHotkeyChange}
               onChange={onShortcutsChange}
               clipboardHistoryEnabled={clipboardHistory}
-              onUpgrade={() => act(p.onUpgradePlan)}
             />
           </div>
         )}

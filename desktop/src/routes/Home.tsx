@@ -130,7 +130,7 @@ import { applyRecorderGlass, clearRecorderGlass, recorderLook, switchRecorderLoo
 import { TipMascot, type TipPose } from "../components/TipMascot";
 import { ClipyWordmark } from "../components/ClipyWordmark";
 import ProGateCard from "./ProGateCard";
-import { UpgradeBanner, upgradeUrl } from "../components/UpgradePrompt";
+import { OPEN_SOURCE_URL, UpgradeBanner, upgradeUrl } from "../components/UpgradePrompt";
 import { nativeCameraId, type CameraDevice } from "../lib/windowsCamera";
 import { WhatsNewCard } from "../components/WhatsNewCard";
 import { ModelDownloadNotice } from "../components/ModelDownloadNotice";
@@ -786,10 +786,9 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
   // auto-open effect reads it — a `const` below that effect would be in the
   // temporal dead zone when its dependency array is evaluated.
   // Permission setup comes first: an upgrade prompt over an app that cannot
-  // capture yet helps nobody. Recording on this computer is free on every
-  // plan, so the gate only ever covers cloud recordings.
+  // capture yet helps nobody.
   const gated =
-    state.phase === "idle" && captureSetupComplete && !!gate?.gate && recordingMode !== "local";
+    state.phase === "idle" && captureSetupComplete && !!gate?.gate;
   const [webcamOn, setWebcamOn] = useState(false);
   const [webcamLayout, setWebcamLayoutState] = useState<WebcamLayoutDto>("bubble");
   const [webcamShape, setWebcamShape] = useState<WebcamShapeDto>(DEFAULT_WEBCAM_SHAPE);
@@ -3266,10 +3265,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
             fallbackMessage={gateMessage}
             onUpgrade={() => void handleUpgrade("gate")}
             onRecheck={() => void recheckGate()}
-            onRecordLocally={() => {
-              setRecordingMode("local");
-              activeRecordingModeRef.current = "local";
-            }}
+            onOpenSource={() => void open(OPEN_SOURCE_URL).catch((err) => setError(String(err)))}
             rechecking={gateRechecking}
             stillGated={gateStillOn}
           />

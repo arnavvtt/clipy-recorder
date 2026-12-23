@@ -1574,20 +1574,6 @@ export function getTalkSettings(): Promise<TalkSettingsDto> {
   return invoke<TalkSettingsDto>("get_talk_settings");
 }
 
-/** This week's Dictate and Show words (`talk_allowance.rs`). */
-export interface TalkAllowanceDto {
-  unlimited: boolean;
-  limitWords: number;
-  usedWords: number;
-  reached: boolean;
-}
-
-/** Null when the server has not answered, or nobody is using the app yet. */
-export function getTalkAllowance(): Promise<TalkAllowanceDto | null> {
-  if (LOCAL_EDITION) return Promise.resolve(null);
-  return invoke<TalkAllowanceDto | null>("get_talk_allowance");
-}
-
 export function setTalkSettings(change: {
   key?: TalkKey;
   dictateKey?: TalkKey;

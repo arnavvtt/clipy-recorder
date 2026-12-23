@@ -1,6 +1,8 @@
 /** Local edition stand-ins for `components/UpgradePrompt`: there is no plan to
- *  upgrade, so the banner, the plan row and the weekly words render nothing. `stubs.typecheck.ts`
+ *  upgrade, so the banner and the plan row render nothing. `stubs.typecheck.ts`
  *  keeps the signatures in step with the real ones. */
+export const OPEN_SOURCE_URL = "";
+
 export function upgradeUrl(_surface: string): string {
   return "";
 }
@@ -10,9 +12,5 @@ export function UpgradeBanner(_props: { onUpgrade: () => void }) {
 }
 
 export function PlanRow(_props: { onUpgrade: () => void }) {
-  return null;
-}
-
-export function TalkAllowanceRow(_props: { onUpgrade: () => void }) {
   return null;
 }
