@@ -26,6 +26,7 @@ import { LOCAL_EDITION } from "../../lib/edition";
 import { LocalPreferences } from "../../edition-local/LocalPreferences";
 import { CameraLookRows } from "./CameraLookRows";
 import { CameraViewRows } from "./CameraViewRows";
+import { Avatar } from "./AccountMenu";
 import { AdvancedTab } from "./AdvancedTab";
 import { ClipboardTab } from "./ClipboardTab";
 import { DoTab } from "./DoTab";
@@ -240,8 +241,6 @@ export function SettingsSheet(p: SettingsSheetProps) {
       setSaving(null);
     }
   };
-
-  const initials = (p.user?.name ?? p.user?.email ?? "").split(/[\s._-]+/).filter(Boolean).slice(0, 2).map((s) => s[0]?.toUpperCase() ?? "").join("") || "·";
 
   const tabs = SETTINGS_TABS.map((value) => ({ value, label: t(`tabs.${value}`), badge: value === "do" ? t("do.beta") : undefined }));
 
@@ -467,15 +466,10 @@ export function SettingsSheet(p: SettingsSheetProps) {
         {tab === "preferences" && (
           <div key="preferences" className="clipy-fade-in pb-4">
             {!LOCAL_EDITION && <div className="flex items-center gap-4 px-5 pt-5">
-              {/* Pro looks like the website's avatar: a brand-gradient ring and a
-                  crown dot (components/ProfileAvatar.tsx). */}
+              {/* The recorder header's avatar, with the website's crown dot
+                  for Pro (components/ProfileAvatar.tsx). */}
               <span className="relative inline-flex shrink-0" title={p.user && p.accountIsPro ? "Clipy Pro" : undefined /* product name */}>
-                {p.user && p.accountIsPro && <span aria-hidden className="absolute -inset-1 rounded-full bg-gradient-flash" />}
-                {p.user?.avatar_url ? (
-                  <img src={p.user.avatar_url} alt="" className={`h-[64px] w-[64px] shrink-0 rounded-full object-cover ${p.user && p.accountIsPro ? "relative ring-2 ring-sheet-bg" : ""}`} />
-                ) : (
-                  <span className={`flex h-[64px] w-[64px] shrink-0 items-center justify-center rounded-full bg-flash-500 text-[22px] font-bold text-white ${p.user && p.accountIsPro ? "relative ring-2 ring-sheet-bg" : ""}`}>{initials}</span>
-                )}
+                <Avatar user={p.user} isPro={Boolean(p.user && p.accountIsPro)} size={64} />
                 {p.user && p.accountIsPro && (
                   <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-spark-500 text-ink-text ring-2 ring-sheet-bg">
                     <Icon name="crown" size={13} />
@@ -625,7 +619,8 @@ export function SettingsSheet(p: SettingsSheetProps) {
                 />
               }
             />
-            <div className="[&>section]:mx-5 [&>section]:mt-0">
+            {/* The row above ends in a divider, so the box needs its own gap. */}
+            <div className="[&>section]:mx-5 [&>section]:mt-4">
               <LocalModePanel signedIn={LOCAL_EDITION || Boolean(p.user)} onRetentionDays={setRetentionDays} />
             </div>
 

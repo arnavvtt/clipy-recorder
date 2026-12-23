@@ -2781,6 +2781,23 @@ pub(crate) fn show_cursor_trail_overlay<R: tauri::Runtime + 'static>(
     Ok(())
 }
 
+/// Gives the mouse back the moment Stop is pressed. A pen switched on by hand
+/// makes the overlay take every click on its display, and the overlay itself
+/// has to stay up until the last frame is captured, because what was drawn is
+/// part of the picture. So the pen goes off now and
+/// `teardown_cursor_trail_overlay` removes the window once capture has ended.
+pub(crate) fn release_cursor_trail_pen<R: tauri::Runtime>(app: &AppHandle<R>) {
+    if !CURSOR_TRAIL_ENABLED.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    if let Some(window) = app.get_webview_window("cursor-trail") {
+        if let Err(err) = crate::cursor_track::set_ignore_cursor_events(&window, true) {
+            tracing::warn!("cursor trail pen not released at stop: {err}");
+        }
+    }
+    let _ = app.emit("annotation-mode", false);
+}
+
 pub(crate) fn teardown_cursor_trail_overlay<R: tauri::Runtime>(app: &AppHandle<R>) {
     // Hidden below whoever had it, the idle pointer included, so it has to
     // place the window again before its next stroke.

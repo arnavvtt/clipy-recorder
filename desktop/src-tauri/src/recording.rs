@@ -1260,6 +1260,10 @@ impl RecordingController {
         // duration and can clamp zoom segments to it.
         let cursor_track = active.cursor_tracker.take().map(|t| t.stop());
 
+        // The take is over for the user here; the capture, the encoder and the
+        // upload still have work to do, and none of it may keep the mouse.
+        crate::commands::release_cursor_trail_pen(app);
+
         if let Some(t) = active.ticker_task.take() {
             t.abort();
         }
@@ -1302,6 +1306,15 @@ impl RecordingController {
                     tracing::warn!("win screen.stop failed: {e:#}");
                 }
             }
+            // As on macOS above. Without this the Flare overlay stayed up
+            // until the phase went back to idle, which is after the upload:
+            // with the pen on, it kept taking the mouse and drawing over the
+            // whole display for as long as the upload took.
+            crate::commands::teardown_cursor_trail_overlay(app);
+            // The camera bubble waited for the upload in the same way, with
+            // the camera still on. It is in the picture, so it goes once the
+            // capture has ended.
+            crate::commands::teardown_webcam_bubble(app);
             if let Some(mic) = active.win_mic.take() {
                 // Waits up to 2 s for the supervisor thread; keep that off
                 // the async runtime.
@@ -2118,6 +2131,9 @@ impl RecordingController {
             if let Some(tracker) = active.cursor_tracker.take() {
                 let _ = tracker.stop();
             }
+            // Nothing of this take is kept, so its overlay goes before the
+            // capture and the uploader are waited for.
+            crate::commands::teardown_cursor_trail_overlay(app);
             if let Some(t) = active.ticker_task.take() {
                 t.abort();
             }
@@ -8641,6 +8657,35 @@ mod pause_window_tests {
         let anchor = t0 + ms(12_500);
         assert_eq!(win_timeline_offset(&pause, anchor, anchor), ms(0));
         assert_eq!(win_timeline_offset(&pause, anchor, anchor + ms(5_000)), ms(5_000));
+    }
+
+    /// The overlay takes every click on its display while the pen is on. Only
+    /// `set_phase(Idle)` used to remove it on Windows and Linux, and that
+    /// comes after the upload.
+    #[test]
+    fn the_pen_overlay_is_gone_before_stop_or_cancel_waits_for_the_upload() {
+        let source = include_str!("recording.rs").replace("\r\n", "\n");
+        let body = |name: &str, end: &str| {
+            let from = source.find(name).expect("function");
+            let len = source[from..].find(end).expect("end of function");
+            source[from..from + len].to_string()
+        };
+        let teardown = "crate::commands::teardown_cursor_trail_overlay(app)";
+
+        let stop = body("pub async fn stop<R", "(uploader.finish)()");
+        let released = stop
+            .find("release_cursor_trail_pen(app)")
+            .expect("pen released");
+        let mac_capture = stop.find("active.screen.take()").expect("mac capture");
+        let pc_capture = stop.find("active.win_screen.take()").expect("pc capture");
+        assert!(released < mac_capture && released < pc_capture);
+        // Once for each platform, after its capture has ended: strokes are
+        // part of the picture until then.
+        assert!(stop[mac_capture..pc_capture].contains(teardown));
+        assert!(stop[pc_capture..].contains(teardown));
+
+        let cancel = body("pub async fn cancel<R", "(uploader.abort)()");
+        assert!(cancel.contains(teardown));
     }
 
     #[test]

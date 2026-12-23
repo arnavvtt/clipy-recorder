@@ -24,12 +24,15 @@ export function initialsFor(user: Pick<DesktopUser, "name" | "email"> | null): s
   );
 }
 
-function Avatar({ user, isPro, size }: { user: DesktopUser; isPro: boolean; size: number }) {
+/** Clear space around the ring, inside its own SVG. */
+const RING_MARGIN = 1;
+
+export function Avatar({ user, isPro, size }: { user: DesktopUser | null; isPro: boolean; size: number }) {
   const id = useId().replace(/:/g, "");
   if (!isPro) {
     return (
       <span className="inline-flex shrink-0" style={{ width: size, height: size }}>
-        {user.avatar_url ? (
+        {user?.avatar_url ? (
           <img src={user.avatar_url} alt="" className="h-full w-full rounded-full object-cover" referrerPolicy="no-referrer" />
         ) : (
           <span
@@ -44,12 +47,16 @@ function Avatar({ user, isPro, size }: { user: DesktopUser; isPro: boolean; size
   }
   // The Pro avatar is one SVG: the gradient ring, the gap and the face share
   // a single coordinate system, so they stay concentric at any display
-  // scaling. Two nested boxes (the earlier fix) still landed a fraction of a
-  // pixel apart at 125% and 150% on Windows: the ring looked cut off at the
-  // bottom right and the initial off centre.
-  const outer = size + 6;
+  // scaling. The ring stops `RING_MARGIN` short of the SVG's edge. An SVG
+  // clips to its box, and the browser rounds that box to whole device pixels:
+  // a ring drawn right up to the edge of a 34px box (42.5 pixels at 125% on
+  // Windows) lost its bottom row, and looked cut off and off centre. With the
+  // margin the sizes used here (28, 56 and 64) also give boxes of 36, 64 and
+  // 72, which are whole pixels at 125%, 150% and 175%.
+  const outer = size + 6 + RING_MARGIN * 2;
   const c = outer / 2;
   const face = size / 2;
+  const ring = c - RING_MARGIN;
   return (
     <svg
       aria-hidden
@@ -68,9 +75,9 @@ function Avatar({ user, isPro, size }: { user: DesktopUser; isPro: boolean; size
           <circle cx={c} cy={c} r={face} />
         </clipPath>
       </defs>
-      <circle cx={c} cy={c} r={c} fill={`url(#${id}-ring)`} />
-      <circle cx={c} cy={c} r={c - 2} className="fill-surface" />
-      {user.avatar_url ? (
+      <circle cx={c} cy={c} r={ring} fill={`url(#${id}-ring)`} />
+      <circle cx={c} cy={c} r={ring - 2} className="fill-surface" />
+      {user?.avatar_url ? (
         // An HTML <img> inside the SVG keeps referrerPolicy (Google's
         // avatar host refuses some requests that send a referrer), and
         // still sits in the SVG's own coordinates.
@@ -249,7 +256,7 @@ export function AccountMenu({
             <div aria-hidden className="absolute inset-0 opacity-30 [background:radial-gradient(circle_at_85%_20%,white,transparent_45%)]" />
           </div>
           <div className="-mt-8 px-4">
-            <div className="rounded-full bg-surface p-1" style={{ width: 64, height: 64 }}>
+            <div className="flex h-16 w-16 items-center justify-center rounded-full bg-surface">
               <Avatar user={user} isPro={isPro} size={56} />
             </div>
           </div>

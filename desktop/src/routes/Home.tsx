@@ -128,7 +128,8 @@ import { preferredWebcamDeviceId } from "../lib/webcamDevices";
 import { DEFAULT_WEBCAM_SHAPE, DEFAULT_WEBCAM_SIZE } from "../lib/webcamAppearance";
 import { byPlatform, deviceName, isLinux, isMacOS, isWindows, usesCtrlShortcuts } from "../lib/platform";
 import { applyRecorderGlass, clearRecorderGlass, recorderLook, switchRecorderLook } from "../lib/recorderLook";
-import { TipMascot, type TipPose } from "../components/TipMascot";
+import { TipMascot } from "../components/TipMascot";
+import { TipStage } from "../components/TipStage";
 import { ClipyWordmark } from "../components/ClipyWordmark";
 import ProGateCard from "./ProGateCard";
 import { OPEN_SOURCE_URL, UpgradeBanner, upgradeUrl } from "../components/UpgradePrompt";
@@ -544,28 +545,6 @@ function SetupCard({ onOpen }: { onOpen: () => void }) {
         </p>
       </div>
       <PrimaryButton onClick={onOpen}>{t("home.setupCard.open")}</PrimaryButton>
-    </div>
-  );
-}
-
-/** How far each sound ring opens around Tip at full level, and how strong it is. */
-const SOUND_RINGS = [
-  { s: 0.38, o: 0.7 },
-  { s: 0.72, o: 0.45 },
-  { s: 1.06, o: 0.25 },
-];
-
-/** Tip in the space the controls leave free. Decoration only. */
-function TipStage({ pose, rings = false, center = false }: { pose: TipPose; rings?: boolean; center?: boolean }) {
-  return (
-    <div className={`clipy-stage ${center ? "clipy-stage-center" : ""}`} aria-hidden="true">
-      <div className="clipy-stage-in">
-        {rings &&
-          SOUND_RINGS.map((ring) => (
-            <span key={ring.s} className="clipy-ring" style={{ "--ring-s": ring.s, "--ring-o": ring.o } as CSSProperties} />
-          ))}
-        <TipMascot pose={pose} size={128} />
-      </div>
     </div>
   );
 }

@@ -88,9 +88,9 @@
 .clipy-stage-center .tip { width: min(150px, 90cqh) !important; height: min(150px, 90cqh) !important; margin-bottom: 0; }
 /* --mic is the microphone level, 0 to 1, set on the recorder's shell. */
 .clipy-stage .tip img { transform: scale(calc(1 - var(--mic, 0) * 0.05), calc(1 + var(--mic, 0) * 0.09)); }
-.popover-shell:has(.clipy-start:not(:disabled):is(:hover, :focus-visible)) .clipy-stage .tip img {
-  animation: tip-hop 560ms var(--ease-flash);
-}
+/* Set by `components/TipStage.tsx` and removed when the hop ends, so moving
+   off Start early never cuts it short. */
+.clipy-stage-hop .tip img { animation: tip-hop 560ms var(--ease-flash); }
 /* Rings of sound around Tip: the microphone hears you. */
 .clipy-ring {
   position: absolute;
