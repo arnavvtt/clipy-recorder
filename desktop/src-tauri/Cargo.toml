@@ -324,7 +324,7 @@ workspace-hack = { path = "patches/workspace-hack" }
 # end to end through an app handle. A feature of the crate already here; it
 # adds no dependency.
 tauri = { version = "2", features = ["test"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "fs", "io-util", "process", "time", "net"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "fs", "io-util", "process", "time", "net", "test-util"] }
 # A local HTTPS server with a certificate the computer does not trust, for
 # the test that a network intercepting HTTPS is told apart from offline.
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }

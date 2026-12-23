@@ -21,12 +21,17 @@
 //! local words (`talk.rs`). The seconds sent are reported to Clipy afterwards
 //! (`/api/stt/v1/usage`) so they count against the monthly allowance.
 //!
+//! For an account on Clipy's second engine (`lib/stt/fastDictation.ts`) the
+//! token answer is a clip id instead. That engine transcribes whole clips, so
+//! the audio goes to Clipy in pieces while the key is held (`run_clip`) and
+//! only the last piece is left to send at the release.
+//!
 //! Only Clipy cloud streams; a provider with the user's own key keeps the
 //! batch request (`CloudDictation` in `talk.rs`). On Windows and Linux the
 //! capture is `mod win` in `dictation.rs`; Clipy Local never streams (it has
 //! no Clipy cloud choice, so `start` returns `None`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -54,13 +59,47 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the paste waits after the release for the stream's last words.
 /// A stream answers in well under a second; past this the local words paste.
 const FINAL_WAIT: Duration = Duration::from_millis(2_500);
+/// The same for a clip, which is transcribed and cleaned after the release:
+/// a base plus half the dictation's length, as for the batch request
+/// (`CLOUD_DICTATION_BASE_WAIT_MS` in `talk.rs`).
+const CLIP_BASE_WAIT: Duration = Duration::from_secs(4);
+const CLIP_MAX_WAIT: Duration = Duration::from_secs(30);
+/// Half a second of audio: the least worth a request of its own.
+const PIECE_SAMPLES: usize = PCM_RATE as usize / 2;
+/// Ten seconds: the most in one request, when a slow connection fell behind.
+const MAX_PIECE_SAMPLES: usize = PCM_RATE as usize * 10;
+/// Requests on their way at once. Audio waits for a free one, so the pieces
+/// grow on a slow connection instead of piling up.
+const PIECES_IN_FLIGHT: usize = 3;
+const PIECE_TIMEOUT: Duration = Duration::from_secs(10);
+/// The release goes out again on another connection when it has no answer by
+/// then. On the owner's network one request in ten stalled for a second, and
+/// a second one passed it. Clipy answers both with the same words.
+const SECOND_RELEASE: Duration = Duration::from_millis(350);
 
 /// The capture thread's end of the stream.
-pub(crate) struct Feed(mpsc::UnboundedSender<Vec<f32>>);
+pub(crate) struct Feed(mpsc::UnboundedSender<Vec<f32>>, Arc<Progress>);
+
+/// What the paste needs to know to wait long enough.
+#[derive(Default)]
+struct Progress {
+    /// Clipy asked for a clip instead of a stream.
+    clip: AtomicBool,
+    /// Samples captured so far.
+    samples: AtomicU64,
+}
+
+impl Progress {
+    fn clip_wait(&self) -> Duration {
+        let half = self.samples.load(Ordering::Relaxed) * 500 / u64::from(PCM_RATE);
+        (CLIP_BASE_WAIT + Duration::from_millis(half)).min(CLIP_MAX_WAIT)
+    }
+}
 
 impl Feed {
     pub(crate) fn send(&self, samples: &[f32]) {
         if !samples.is_empty() {
+            self.1.samples.fetch_add(samples.len() as u64, Ordering::Relaxed);
             let _ = self.0.send(samples.to_vec());
         }
     }
@@ -72,6 +111,7 @@ pub(crate) struct Stream {
     /// Opened by `allow` once the account check passed: no audio leaves the
     /// computer before that (it waits in the feed's channel).
     gate: std::sync::Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+    progress: Arc<Progress>,
 }
 
 impl Drop for Stream {
@@ -112,12 +152,14 @@ pub(crate) fn start(app: &AppHandle) -> Option<(Feed, Stream)> {
     );
     let (tx, rx) = mpsc::unbounded_channel();
     let (gate, allowed) = tokio::sync::oneshot::channel();
-    let task = tauri::async_runtime::spawn(run(bearer, base_url, words, choice, allowed, rx));
+    let progress = Arc::new(Progress::default());
+    let task = tauri::async_runtime::spawn(run(bearer, base_url, words, choice, allowed, rx, progress.clone()));
     Some((
-        Feed(tx),
+        Feed(tx, progress.clone()),
         Stream {
             task: Some(task),
             gate: std::sync::Mutex::new(Some(gate)),
+            progress,
         },
     ))
 }
@@ -149,7 +191,14 @@ impl Stream {
         let Some(task) = self.task.as_mut() else {
             return Outcome::Failed;
         };
-        let heard = match tokio::time::timeout(FINAL_WAIT, task).await {
+        let mut answer = tokio::time::timeout(FINAL_WAIT, &mut *task).await;
+        // Read after the first wait: in a short dictation Clipy may ask for a
+        // clip only once the key is up.
+        if answer.is_err() && self.progress.clip.load(Ordering::Relaxed) {
+            let left = self.progress.clip_wait().saturating_sub(started.elapsed());
+            answer = tokio::time::timeout(left, task).await;
+        }
+        let heard = match answer {
             Err(_) => {
                 // Dropping `self` stops the stream.
                 tracing::warn!("streamed dictation too slow, using this computer's words");
@@ -205,6 +254,7 @@ async fn run(
     choice: crate::dictation_language::StreamChoice,
     allowed: tokio::sync::oneshot::Receiver<()>,
     mut audio: mpsc::UnboundedReceiver<Vec<f32>>,
+    progress: Arc<Progress>,
 ) -> Result<Heard> {
     // One client for every take, so the token request reuses the connection
     // the last take opened instead of a new TLS handshake on the key press.
@@ -236,6 +286,12 @@ async fn run(
         .json()
         .await
         .context("streaming token answer")?;
+    if let Some(id) = grant["clip"]["id"].as_str() {
+        progress.clip.store(true, Ordering::Relaxed);
+        allowed.await.map_err(|_| anyhow!("dictation was not allowed"))?;
+        let clip = Clip { http, base_url, bearer, id: id.to_string() };
+        return run_clip(clip, &words, audio).await;
+    }
     let token = grant["access_token"]
         .as_str()
         .ok_or_else(|| anyhow!("streaming token missing"))?;
@@ -303,6 +359,175 @@ async fn run(
         language: spoken_language(&finals),
         segments: finals.into_iter().map(|(segment, _)| segment).collect(),
     })
+}
+
+/// A dictation Clipy transcribes as one clip, sent in pieces.
+#[derive(Clone)]
+struct Clip {
+    http: reqwest::Client,
+    base_url: String,
+    bearer: String,
+    id: String,
+}
+
+impl Clip {
+    fn url(&self, route: &str) -> Result<url::Url> {
+        let mut url = url::Url::parse(&format!("{}/api/stt/v1/{route}", self.base_url.trim_end_matches('/')))
+            .context("clip URL")?;
+        url.query_pairs_mut().append_pair("clip", &self.id);
+        Ok(url)
+    }
+
+    /// Sends one piece, with one quick second try. The piece's number once
+    /// Clipy has it, or `None` when it did not get through: the release then
+    /// carries it. An error when Clipy refused it.
+    async fn send_piece(self, seq: usize, pcm: Arc<Vec<u8>>) -> Result<Option<usize>> {
+        let mut url = self.url("piece")?;
+        url.query_pairs_mut().append_pair("seq", &seq.to_string());
+        let mut tried = false;
+        loop {
+            let sent = self
+                .http
+                .post(url.clone())
+                .timeout(PIECE_TIMEOUT)
+                .bearer_auth(&self.bearer)
+                .header("Content-Type", "application/octet-stream")
+                .body(pcm.to_vec())
+                .send()
+                .await
+                .and_then(|response| response.error_for_status());
+            match sent {
+                Ok(_) => return Ok(Some(seq)),
+                // Clipy refused it: a second try gets the same answer.
+                Err(error) if error.status().is_some_and(|s| s.is_client_error()) => {
+                    return Err(error.without_url()).context("dictation piece");
+                }
+                Err(_) if tried => return Ok(None),
+                Err(_) => tried = true,
+            }
+        }
+    }
+
+    /// The release: the audio after the first `pieces`, and the words back.
+    async fn finish(&self, pieces: usize, tail: Vec<u8>, words: &[String]) -> Result<Heard> {
+        let url = self.release_url(pieces, words)?;
+        let first = self.release(url.clone(), tail.clone());
+        tokio::pin!(first);
+        tokio::select! {
+            heard = &mut first => return heard,
+            _ = tokio::time::sleep(SECOND_RELEASE) => {}
+        }
+        let second = self.release(url, tail);
+        tokio::pin!(second);
+        // The first answer wins; one failure leaves it to the other.
+        tokio::select! {
+            heard = &mut first => match heard {
+                Ok(heard) => Ok(heard),
+                Err(_) => second.await,
+            },
+            heard = &mut second => match heard {
+                Ok(heard) => Ok(heard),
+                Err(_) => first.await,
+            },
+        }
+    }
+
+    fn release_url(&self, pieces: usize, words: &[String]) -> Result<url::Url> {
+        let mut url = self.url("listen")?;
+        {
+            let mut query = url.query_pairs_mut();
+            query
+                .append_pair("pieces", &pieces.to_string())
+                // For Deepgram, when Clipy's second engine fails.
+                .append_pair("smart_format", "true")
+                .append_pair("punctuate", "true")
+                .append_pair("utterances", "true")
+                .append_pair("language", "multi");
+            for term in keyterms(words) {
+                query.append_pair("keyterm", term);
+            }
+        }
+        Ok(url)
+    }
+
+    async fn release(&self, url: url::Url, tail: Vec<u8>) -> Result<Heard> {
+        let answer: Value = self
+            .http
+            .post(url)
+            .timeout(CLIP_MAX_WAIT)
+            .bearer_auth(&self.bearer)
+            .header("Content-Type", "application/octet-stream")
+            .body(tail)
+            .send()
+            .await
+            .and_then(|response| response.error_for_status())
+            .map_err(|error| error.without_url())
+            .context("dictation clip")?
+            .json()
+            .await
+            .map_err(|error| error.without_url())
+            .context("dictation clip answer")?;
+        Ok(clip_words(&answer))
+    }
+}
+
+/// Sends the audio in pieces as it is captured, then the last of it once the
+/// capture ends. An error leaves the whole clip to the batch request.
+async fn run_clip(clip: Clip, words: &[String], mut audio: mpsc::UnboundedReceiver<Vec<f32>>) -> Result<Heard> {
+    let mut sending = tokio::task::JoinSet::new();
+    let mut waiting: Vec<f32> = Vec::new();
+    let mut pieces: Vec<Arc<Vec<u8>>> = Vec::new();
+    let mut arrived: Vec<bool> = Vec::new();
+    loop {
+        tokio::select! {
+            samples = audio.recv() => match samples {
+                Some(samples) => waiting.extend(samples),
+                None => break,
+            },
+            Some(sent) = sending.join_next() => {
+                if let Some(seq) = sent.context("dictation piece task")?? {
+                    arrived[seq] = true;
+                }
+            }
+        }
+        while waiting.len() > PIECE_SAMPLES && sending.len() < PIECES_IN_FLIGHT {
+            // One sample at least stays for the release: an empty body goes
+            // out with no length, which Clipy refuses.
+            let rest = waiting.split_off((waiting.len() - 1).min(MAX_PIECE_SAMPLES));
+            let piece = Arc::new(pcm_bytes(&std::mem::replace(&mut waiting, rest)));
+            sending.spawn(clip.clone().send_piece(pieces.len(), piece.clone()));
+            pieces.push(piece);
+            arrived.push(false);
+        }
+    }
+    if waiting.is_empty() {
+        return Err(anyhow!("no audio was captured"));
+    }
+    // Everything after the last piece known to have arrived goes with the
+    // release, so nothing waits for one that is stuck on its way.
+    let there = arrived.iter().take_while(|arrived| **arrived).count();
+    let mut tail = pieces[there..].iter().flat_map(|piece| piece.iter().copied()).collect::<Vec<u8>>();
+    tail.extend(pcm_bytes(&waiting));
+    clip.finish(there, tail, words).await
+}
+
+/// The words in Clipy's answer, which has the shape of Deepgram's
+/// pre-recorded one.
+fn clip_words(answer: &Value) -> Heard {
+    let channel = &answer["results"]["channels"][0];
+    let text = channel["alternatives"][0]["transcript"].as_str().unwrap_or("").trim();
+    let end_ms = (answer["metadata"]["duration"].as_f64().unwrap_or(0.0) * 1000.0).round() as u64;
+    Heard {
+        segments: if text.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({ "startMs": 0, "endMs": end_ms, "text": text })]
+        },
+        language: channel["detected_language"]
+            .as_str()
+            .or_else(|| channel["alternatives"][0]["languages"][0].as_str())
+            .map(|l| l.split('-').next().unwrap_or(l).to_ascii_lowercase()),
+    }
 }
 
 /// Reports the streamed seconds when dropped: at the end of `run`, or when
@@ -401,6 +626,7 @@ fn token_request(choice: &crate::dictation_language::StreamChoice, words: &[Stri
         "languageMode": choice.mode,
         "keyterms": keyterms(words),
         "client": client_name(),
+        "pieces": true,
     })
 }
 
@@ -563,6 +789,7 @@ mod tests {
             crate::dictation_language::stream_choice(crate::dictation_language::AUTO, Some("en-US")),
             allowed,
             rx,
+            Arc::default(),
         ));
         for chunk in samples.chunks(1600) {
             tx.send(chunk.to_vec()).unwrap();
@@ -574,6 +801,177 @@ mod tests {
         let text: Vec<&str> = heard.segments.iter().filter_map(|s| s["text"].as_str()).collect();
         println!("after release: {} ms: {}", released.elapsed().as_millis(), text.join(" "));
         assert!(!heard.segments.is_empty());
+    }
+
+    /// A local stand-in for Clipy: answers each request with `status` and a
+    /// clip answer, and keeps the request line and the body.
+    async fn fake_clipy(status: &'static str) -> (String, Seen) {
+        slow_clipy(status, |_, _| false).await
+    }
+
+    type Seen = Arc<std::sync::Mutex<Vec<(String, Vec<u8>)>>>;
+
+    /// The same, never answering the requests `stuck` picks by their line and
+    /// how many like it came before.
+    async fn slow_clipy(status: &'static str, stuck: fn(&str, usize) -> bool) -> (String, Seen) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen: Seen = Arc::default();
+        let kept = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let kept = kept.clone();
+                tokio::spawn(async move {
+                    let mut data = Vec::new();
+                    let mut buffer = [0u8; 65_536];
+                    let (head, length) = loop {
+                        let read = socket.read(&mut buffer).await.unwrap();
+                        data.extend_from_slice(&buffer[..read]);
+                        if let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&data[..end]).to_string();
+                            let length: usize = head
+                                .lines()
+                                .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
+                                .unwrap_or(0);
+                            data.drain(..end + 4);
+                            break (head, length);
+                        }
+                    };
+                    while data.len() < length {
+                        let read = socket.read(&mut buffer).await.unwrap();
+                        data.extend_from_slice(&buffer[..read]);
+                    }
+                    let line = head.lines().next().unwrap().to_string();
+                    let before = {
+                        let mut kept = kept.lock().unwrap();
+                        let before = kept.iter().filter(|(l, _)| *l == line).count();
+                        kept.push((line.clone(), data));
+                        before
+                    };
+                    if stuck(&line, before) {
+                        std::future::pending::<()>().await;
+                    }
+                    let answer = r#"{"metadata":{"duration":2.2},"results":{"channels":[{"detected_language":"en","alternatives":[{"transcript":"Move it right."}]}]}}"#;
+                    let _ = socket
+                        .write_all(format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len()).as_bytes())
+                        .await;
+                });
+            }
+        });
+        (base, seen)
+    }
+
+    fn clip_at(base_url: String) -> Clip {
+        Clip { http: reqwest::Client::new(), base_url, bearer: "t".into(), id: "clip-1".into() }
+    }
+
+    #[tokio::test]
+    async fn a_clip_is_sent_while_the_key_is_held_and_finished_at_the_release() {
+        let (base, seen) = fake_clipy("200 OK").await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let task = tokio::spawn(async move { run_clip(clip_at(base), &["Clipy".to_string()], rx).await });
+        // 2.2 s of audio whose samples count up, so any lost or swapped piece shows.
+        let samples: Vec<f32> = (0..35_200).map(|i| (i % 1000) as f32 / 1000.0).collect();
+        for chunk in samples.chunks(1600) {
+            tx.send(chunk.to_vec()).unwrap();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let before_release = seen.lock().unwrap().len();
+        drop(tx);
+        let heard = task.await.unwrap().unwrap();
+        assert_eq!(heard.segments, vec![json!({"startMs": 0, "endMs": 2200, "text": "Move it right."})]);
+        assert_eq!(heard.language.as_deref(), Some("en"));
+
+        let mut seen = seen.lock().unwrap().clone();
+        assert!(before_release >= 2, "audio went only at the release");
+        let (finish, tail) = seen.pop().unwrap();
+        assert!(finish.contains(&format!("/api/stt/v1/listen?clip=clip-1&pieces={}&", seen.len())), "{finish}");
+        assert!(finish.contains("keyterm=Clipy"));
+        assert!(tail.len() < PIECE_SAMPLES * 2, "most of the audio was left for the release");
+        let seq = |line: &str| line.split("seq=").nth(1).unwrap().split(' ').next().unwrap().parse::<usize>().unwrap();
+        seen.sort_by_key(|(line, _)| seq(line));
+        let sent: Vec<u8> = seen.into_iter().flat_map(|(_, body)| body).chain(tail).collect();
+        assert_eq!(sent, pcm_bytes(&samples));
+    }
+
+    #[tokio::test]
+    async fn a_stuck_piece_goes_with_the_release() {
+        let (base, seen) = slow_clipy("200 OK", |line, _| line.contains("seq=1 ")).await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        let task = tokio::spawn(async move { run_clip(clip_at(base), &[], rx).await });
+        let samples: Vec<f32> = (0..35_200).map(|i| (i % 1000) as f32 / 1000.0).collect();
+        for chunk in samples.chunks(1600) {
+            tx.send(chunk.to_vec()).unwrap();
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(tx);
+        let released = std::time::Instant::now();
+        task.await.unwrap().unwrap();
+        assert!(released.elapsed() < Duration::from_secs(1), "the release waited for the stuck piece");
+        let seen = seen.lock().unwrap().clone();
+        let first = &seen.iter().find(|(line, _)| line.contains("seq=0 ")).unwrap().1;
+        let (finish, tail) = seen.iter().find(|(line, _)| line.contains("/listen")).unwrap();
+        assert!(finish.contains("&pieces=1&"), "{finish}");
+        assert_eq!([first.as_slice(), tail].concat(), pcm_bytes(&samples));
+    }
+
+    #[tokio::test]
+    async fn a_stuck_release_is_sent_again() {
+        let (base, seen) = slow_clipy("200 OK", |line, before| line.contains("/listen") && before == 0).await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(vec![0.1; 800]).unwrap();
+        drop(tx);
+        let heard = run_clip(clip_at(base), &[], rx).await.unwrap();
+        assert_eq!(heard.segments[0]["text"], "Move it right.");
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 2);
+        assert_eq!(seen[0], seen[1]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_piece_fails_the_clip_so_the_whole_one_is_sent() {
+        let (base, _) = fake_clipy("404 Not Found").await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(vec![0.1; PIECE_SAMPLES + 1]).unwrap();
+        let error = run_clip(clip_at(base), &[], rx).await.err().expect("refused");
+        assert!(!format!("{error:#}").contains("clip-1"), "the clip id was logged");
+        drop(tx);
+    }
+
+    /// The paste waits past `FINAL_WAIT` for a clip, even one Clipy asked for
+    /// after the release, and not for a stream.
+    #[tokio::test(start_paused = true)]
+    async fn a_clip_gets_the_longer_wait() {
+        let stream = |clip: bool| {
+            let progress = Arc::new(Progress::default());
+            progress.samples.store(u64::from(PCM_RATE) * 20, Ordering::Relaxed);
+            let late = progress.clone();
+            let task = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                late.clip.store(clip, Ordering::Relaxed);
+                tokio::time::sleep(Duration::from_secs(8)).await;
+                Ok(Heard { segments: vec![json!({"startMs": 0, "endMs": 1, "text": "Done."})], language: None })
+            });
+            Stream {
+                task: Some(tauri::async_runtime::JoinHandle::Tokio(task)),
+                gate: std::sync::Mutex::new(None),
+                progress,
+            }
+        };
+        assert!(matches!(stream(true).heard().await, Outcome::Heard(_)));
+        assert!(matches!(stream(false).heard().await, Outcome::Slow));
+        let progress = Progress::default();
+        progress.samples.store(u64::from(PCM_RATE) * 600, Ordering::Relaxed);
+        assert_eq!(progress.clip_wait(), CLIP_MAX_WAIT);
+    }
+
+    #[test]
+    fn an_empty_clip_answer_has_no_words() {
+        let heard = clip_words(&json!({"metadata": {"duration": 1.0}, "results": {"channels": [{"alternatives": [{"transcript": " "}]}]}}));
+        assert!(heard.segments.is_empty());
     }
 
     #[test]
@@ -619,6 +1017,7 @@ mod tests {
         assert_eq!(body["languageMode"], json!("auto"));
         assert_eq!(body["keyterms"], json!(["Codasera"]));
         assert_eq!(body["client"], json!(client_name()));
+        assert_eq!(body["pieces"], json!(true));
         assert_eq!(token_request(&stream_choice(AUTO, None), &[])["languages"], json!([]));
         let mixed = token_request(&stream_choice(HINDI_ENGLISH, Some("en_IN")), &[]);
         assert_eq!(mixed["languages"], json!(["hi-IN", "en-IN"]));
