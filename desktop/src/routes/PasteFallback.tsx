@@ -14,8 +14,8 @@ import { isLinux, usesCtrlShortcuts } from "../lib/platform";
 /**
  * The corner pop-up shown when a Talk take's paste may not have landed
  * (`paste_fallback.rs`): the words, a Copy button and a close button. It
- * never takes focus, and Rust hides it 15 s after it appears unless the
- * pointer is over it. Rust sizes the window to the words (`height`).
+ * never takes focus, and Rust hides it 8 s after it appears unless the
+ * pointer is moving over it. Rust sizes the window to the words (`height`).
  */
 export default function PasteFallback() {
   const t = useDesktopT();

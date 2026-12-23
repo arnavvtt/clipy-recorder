@@ -10,7 +10,9 @@ export default function ProGateCard(_props: {
   fallbackMessage?: string | null;
   onUpgrade: () => void;
   onRecheck: () => void;
+  onRecordLocally?: () => void;
   onOpenSource: () => void;
+  openSourceInPlace?: boolean;
   rechecking?: boolean;
   stillGated?: boolean;
 }) {

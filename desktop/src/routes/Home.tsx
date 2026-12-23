@@ -153,6 +153,7 @@ import { APP_NAME, LOCAL_EDITION, LOCAL_PROJECT_URL } from "../lib/edition";
 import { useMacAppRecordsScreen } from "../lib/olderMacos";
 import { LocalDestination } from "../edition-local/LocalDestination";
 import { LocalPitchBanner } from "../components/LocalPitchBanner";
+import { ShowIntroCard, useShowIntro } from "../components/ShowIntroCard";
 
 type ThumbnailMap = Record<string, string | null>;
 type AreaCaptureSource = Extract<CaptureSourceDto, { type: "area" }>;
@@ -375,6 +376,9 @@ interface Props {
   user: DesktopUser | null;
   onCloud?: () => void;
   initialLocal?: boolean;
+  /** GitHub install, signed in: sign out and keep using Clipy on this
+   *  computer without an account. Absent where that is not offered. */
+  onUseWithoutAccount?: () => Promise<void>;
 }
 
 const RECORDING_NOTES_KEY = "recording_notes";
@@ -690,7 +694,8 @@ function sourceSummary(
   return display ? `${display.name} · ${display.width}×${display.height}` : t("home.summary.display");
 }
 
-export default function Home({ user, onCloud, initialLocal = false }: Props) {
+export default function Home({ user, onCloud, initialLocal = false, onUseWithoutAccount }: Props) {
+  const showIntro = useShowIntro();
   const t = useDesktopT();
   const tHome = useTranslations("desktop.home");
   const openHomeLabel = LOCAL_EDITION ? t("home.openLocalProject") : t("home.openSite");
@@ -788,7 +793,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
   // Permission setup comes first: an upgrade prompt over an app that cannot
   // capture yet helps nobody.
   const gated =
-    state.phase === "idle" && captureSetupComplete && !!gate?.gate;
+    state.phase === "idle" && captureSetupComplete && !!gate?.gate && !(gate.localAllowed && recordingMode === "local");
   const [webcamOn, setWebcamOn] = useState(false);
   const [webcamLayout, setWebcamLayoutState] = useState<WebcamLayoutDto>("bubble");
   const [webcamShape, setWebcamShape] = useState<WebcamShapeDto>(DEFAULT_WEBCAM_SHAPE);
@@ -2587,6 +2592,7 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
           // The 403 body carries no offer — top it up in the background so the
           // card can show the discount without a second refusal.
           offer: gate?.offer ?? null,
+          localAllowed: gate?.localAllowed ?? false,
         });
         setGateMessage(failure.message);
         setPickerOpen(false);
@@ -2717,6 +2723,8 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
   // plan to upgrade, and a gated account already has ProGateCard.
   const showUpgrade =
     !LOCAL_EDITION && Boolean(user) && entitlementKnown && !isPro && phase === "idle" && captureSetupComplete && !gated;
+  const introduceShow =
+    !LOCAL_EDITION && showIntro.talk !== null && phase === "idle" && captureSetupComplete && !gated && captureMode === "video";
   const showCancel = phase === "countdown" || phase === "uploading";
   const uploadTotalBytes = Math.max(
     state.bytes_written ?? 0,
@@ -3265,7 +3273,16 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
             fallbackMessage={gateMessage}
             onUpgrade={() => void handleUpgrade("gate")}
             onRecheck={() => void recheckGate()}
-            onOpenSource={() => void open(OPEN_SOURCE_URL).catch((err) => setError(String(err)))}
+            onRecordLocally={
+              gate.localAllowed
+                ? () => {
+                    setRecordingMode("local");
+                    activeRecordingModeRef.current = "local";
+                  }
+                : undefined
+            }
+            onOpenSource={() => void (onUseWithoutAccount ? onUseWithoutAccount() : open(OPEN_SOURCE_URL)).catch((err) => setError(String(err)))}
+            openSourceInPlace={Boolean(onUseWithoutAccount)}
             rechecking={gateRechecking}
             stillGated={gateStillOn}
           />
@@ -3748,11 +3765,21 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
         )}
       </div>
 
-      {showUpgrade && (
+      {/* Until Show has been tried once, it is introduced in the banner's place. */}
+      {introduceShow && showIntro.talk && (
+        <ShowIntroCard
+          talk={showIntro.talk}
+          onDismiss={showIntro.dismiss}
+          onPickKey={() => openSettings("shortcuts")}
+          onError={setError}
+        />
+      )}
+
+      {showUpgrade && !introduceShow && (
         <UpgradeBanner onUpgrade={() => void handleUpgrade("banner")} />
       )}
 
-      {(LOCAL_EDITION || !user) && phase === "idle" && captureSetupComplete && <LocalPitchBanner onSignIn={LOCAL_EDITION ? undefined : onCloud} />}
+      {(LOCAL_EDITION || !user) && !introduceShow && phase === "idle" && captureSetupComplete && <LocalPitchBanner onSignIn={LOCAL_EDITION ? undefined : onCloud} />}
 
       {phase === "idle" && captureSetupComplete && !gated && captureMode !== "transcribe" && (
         <nav className="relative z-10 flex flex-shrink-0 items-start justify-around px-1 pb-2 pt-0" aria-label={t("home.strip.label")}>

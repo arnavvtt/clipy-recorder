@@ -141,7 +141,16 @@ describe("setup steps per platform", () => {
   it("keeps the Mac and Windows steps", () => {
     expect(onboardingSteps("macos", true)).toEqual(["welcome", "screen", "accessibility", "media", "recordings", "find", "done"]);
     expect(onboardingSteps("windows", true)).toEqual(["welcome", "media", "recordings", "find", "done"]);
-    expect(onboardingSteps("windows", false)).toEqual(["welcome", "signin", "media", "recordings", "dictation", "find", "done"]);
+    expect(onboardingSteps("windows", false)).toEqual(["welcome", "signin", "media", "recordings", "show", "dictation", "find", "done"]);
+  });
+
+  it("introduces Show on every platform of the official app, before Dictation", () => {
+    for (const platform of ["macos", "windows", "linux"] as const) {
+      const steps = onboardingSteps(platform, false);
+      expect(steps, platform).toContain("show");
+      if (steps.includes("dictation")) expect(steps.indexOf("dictation")).toBe(steps.indexOf("show") + 1);
+      expect(onboardingSteps(platform, true)).not.toContain("show");
+    }
   });
 
   it("asks where recordings are saved on every platform, after the device steps", () => {

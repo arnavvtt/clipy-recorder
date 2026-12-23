@@ -863,6 +863,14 @@
           "cta": "Garantir vitalício"
         }
       }
+    },
+    "showIntro": {
+      "title": "Fale com seu agente de IA",
+      "hold": "Segure {key} em qualquer app, fale e solte.",
+      "noKey": "Escolha uma tecla, segure e fale.",
+      "seeHow": "Ver como",
+      "pickKey": "Escolher tecla",
+      "notNow": "Agora não"
     }
   },
   "notes": {
@@ -1215,7 +1223,7 @@
       "eyebrow": "Boas-vindas ao Clipy",
       "title": "Grave uma vez. Todo mundo consegue acompanhar, até seus agentes.",
       "start": "Começar",
-      "body": "Grave sua tela, câmera e voz, receba um link assim que parar e entregue a gravação ao Claude Code ou ao Codex como contexto legível. Vamos configurar tudo.",
+      "body": "Segure uma tecla, fale e aponte para a tela: seu agente de IA recebe o que você disse e o que mostrou. Grave vídeos para outras pessoas também, com um link assim que parar. Vamos configurar tudo.",
       "bodyLocal": "Grave sua tela, câmera e voz. O vídeo fica neste {device}, e o Clipy gera uma transcrição e um AREC que agentes de IA como Claude Code, Codex ou Cursor podem ler. Vamos configurar o aplicativo."
     },
     "signIn": {
@@ -1308,7 +1316,8 @@
       "screenUnconfirmed": "O macOS ainda não confirmou o acesso à tela. Se verificar de novo não ajudar, reinicie o Clipy; a configuração volta em seguida.",
       "windowsUnread": "O Clipy não conseguiu ler as configurações de privacidade do Windows. Verifique de novo ou reinicie o Clipy se isso continuar.",
       "loginItem": "Abrir o Clipy quando eu iniciar a sessão",
-      "approve": "(aprove em {settings})"
+      "approve": "(aprove em {settings})",
+      "readyShow": "Experimente o Show primeiro: abra seu agente de IA, segure <key></key>, diga o que quer e solte. Para fazer um vídeo, abra o gravador."
     },
     "visuals": {
       "linkCopied": "Link copiado",
@@ -1332,6 +1341,13 @@
       "trayTime": "9:41",
       "trayDay": "terça-feira",
       "startRecording": "Iniciar gravação"
+    },
+    "show": {
+      "title": "Mostre ao seu agente de IA o que você quer dizer",
+      "body": "Segure <key></key> no Claude, ChatGPT, Cursor ou qualquer app, fale e solte. O Clipy cola suas palavras com uma gravação da sua tela, para seu agente ver o que você vê.",
+      "point": "Segure <point></point> enquanto fala para apontar coisas na tela.",
+      "turnOn": "Ativar o Show",
+      "unsupported": "O Show funciona em uma sessão X11. Entre em uma para falar assim com seu agente de IA."
     }
   },
   "clipboard": {

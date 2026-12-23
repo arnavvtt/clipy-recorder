@@ -36,7 +36,7 @@
 //!
 //! The pop-up never takes focus (`focused(false)`, `focusable(false)`), is
 //! excluded from screen capture like the clipboard picker, and hides itself
-//! 15 s after it appears unless the pointer is over it. Its height follows
+//! 8 s after it appears unless the pointer is moving over it. Its height follows
 //! the text (`height`), so the words are readable without scrolling. Copy and close hand
 //! focus back to the app the user was in if a click brought Clipy forward.
 //!
@@ -223,18 +223,52 @@ pub(crate) fn choose_target<T: Copy + PartialEq>(
     }
 }
 
-/// The pop-up hides 15 s after it appears.
-pub(crate) const AUTO_HIDE_MS: u64 = 15_000;
-/// After the pointer leaves it, the pop-up stays this much longer.
-pub(crate) const AFTER_HOVER_MS: u64 = 3_000;
+/// The pop-up hides this long after it appears.
+pub(crate) const AUTO_HIDE_MS: u64 = 8_000;
+/// After the pointer last moved over it, a pop-up stays this much longer.
+pub(crate) const AFTER_HOVER_MS: u64 = 4_000;
 
-/// Whether the pop-up should hide now. `since_hover_ms` is the time since
-/// the pointer was last over it, if it ever was.
-pub(crate) fn hide_due(since_shown_ms: u64, since_hover_ms: Option<u64>, hovered: bool) -> bool {
-    if hovered {
-        return false;
+/// Whether a corner pop-up shown for `limit_ms` should hide now.
+/// `since_hover_ms` is the time since the pointer last moved over it, if it
+/// ever did (`HoverWatch`).
+pub(crate) fn hide_due(limit_ms: u64, since_shown_ms: u64, since_hover_ms: Option<u64>) -> bool {
+    since_shown_ms >= limit_ms && since_hover_ms.is_none_or(|ms| ms >= AFTER_HOVER_MS)
+}
+
+/// When the pointer last moved over a corner pop-up. Only movement counts: a
+/// pointer left resting in that corner while the user types must not hold the
+/// pop-up open for good.
+#[derive(Default)]
+pub(crate) struct HoverWatch {
+    pointer: Option<(f64, f64)>,
+    moved_over: Option<std::time::Instant>,
+}
+
+impl HoverWatch {
+    /// Takes the pointer's position and the window's frame (left, top, width,
+    /// height) and returns how long ago the pointer moved over the window.
+    pub(crate) fn see(&mut self, pointer: Option<(f64, f64)>, frame: Option<(f64, f64, f64, f64)>) -> Option<u64> {
+        if let Some((x, y)) = pointer {
+            let moved = self.pointer.is_some_and(|last| last != (x, y));
+            let over = frame.is_some_and(|(left, top, width, height)| {
+                x >= left && x <= left + width && y >= top && y <= top + height
+            });
+            if moved && over {
+                self.moved_over = Some(std::time::Instant::now());
+            }
+            self.pointer = Some((x, y));
+        }
+        self.moved_over.map(|at| at.elapsed().as_millis() as u64)
     }
-    since_shown_ms >= AUTO_HIDE_MS && since_hover_ms.is_none_or(|ms| ms >= AFTER_HOVER_MS)
+
+    /// `see` with the live pointer and `window`.
+    pub(crate) fn check(&mut self, app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> Option<u64> {
+        let pointer = app.cursor_position().ok().map(|p| (p.x, p.y));
+        let frame = window.outer_position().ok().zip(window.outer_size().ok()).map(|(origin, size)| {
+            (f64::from(origin.x), f64::from(origin.y), f64::from(size.width), f64::from(size.height))
+        });
+        self.see(pointer, frame)
+    }
 }
 
 /// Logical width of the pop-up.
@@ -599,24 +633,9 @@ mod mac {
         Ok(())
     }
 
-    fn pointer_over(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
-        let (Ok(pointer), Ok(origin), Ok(size)) = (
-            app.cursor_position(),
-            window.outer_position(),
-            window.outer_size(),
-        ) else {
-            return false;
-        };
-        let (left, top) = (f64::from(origin.x), f64::from(origin.y));
-        pointer.x >= left
-            && pointer.x <= left + f64::from(size.width)
-            && pointer.y >= top
-            && pointer.y <= top + f64::from(size.height)
-    }
-
     async fn auto_hide(app: AppHandle, generation: u64) {
         let shown = Instant::now();
-        let mut last_hover: Option<Instant> = None;
+        let mut hover = HoverWatch::default();
         loop {
             tokio::time::sleep(Duration::from_millis(250)).await;
             if GENERATION.load(Ordering::SeqCst) != generation {
@@ -625,21 +644,14 @@ mod mac {
             let Some(window) = app.get_webview_window(LABEL) else {
                 return;
             };
-            if !window.is_visible().unwrap_or(false) {
-                return;
-            }
             // A take starting while it is up: gone before capture begins.
             #[cfg(target_os = "linux")]
             if crate::clipboard_history::take_under_way(&app) {
                 hide(&app, false);
                 return;
             }
-            let hovered = pointer_over(&app, &window);
-            if hovered {
-                last_hover = Some(Instant::now());
-            }
-            let since_hover = last_hover.map(|at| at.elapsed().as_millis() as u64);
-            if hide_due(shown.elapsed().as_millis() as u64, since_hover, hovered) {
+            let since_hover = hover.check(&app, &window);
+            if hide_due(AUTO_HIDE_MS, shown.elapsed().as_millis() as u64, since_hover) {
                 hide(&app, false);
                 return;
             }
@@ -1070,15 +1082,32 @@ mod tests {
     }
 
     #[test]
-    fn it_hides_fifteen_seconds_after_showing_unless_hovered() {
-        assert!(!hide_due(14_999, None, false));
-        assert!(hide_due(15_000, None, false));
-        assert!(!hide_due(60_000, Some(0), true));
-        // Left it a moment ago: a short grace before hiding.
-        assert!(!hide_due(17_000, Some(1_000), false));
-        assert!(hide_due(17_000, Some(3_000), false));
-        // Hovered early and left long ago: the 15 s still count.
-        assert!(!hide_due(5_000, Some(4_000), false));
+    fn it_hides_after_its_time_unless_the_pointer_is_using_it() {
+        assert!(!hide_due(AUTO_HIDE_MS, 7_999, None));
+        assert!(hide_due(AUTO_HIDE_MS, 8_000, None));
+        // Moved over it a moment ago: a short grace before hiding.
+        assert!(!hide_due(AUTO_HIDE_MS, 60_000, Some(1_000)));
+        assert!(hide_due(AUTO_HIDE_MS, 60_000, Some(4_000)));
+        // Used early and left long ago: its own time still counts.
+        assert!(!hide_due(AUTO_HIDE_MS, 5_000, Some(4_500)));
+    }
+
+    #[test]
+    fn a_resting_pointer_does_not_hold_a_popup_open() {
+        let frame = Some((100.0, 100.0, 50.0, 50.0));
+        let mut resting = HoverWatch::default();
+        assert_eq!(resting.see(Some((120.0, 120.0)), frame), None);
+        assert_eq!(resting.see(Some((120.0, 120.0)), frame), None);
+        // Moving over it counts, and so does a pointer that arrives on it.
+        assert!(resting.see(Some((121.0, 120.0)), frame).is_some());
+        let mut arriving = HoverWatch::default();
+        assert_eq!(arriving.see(Some((10.0, 10.0)), frame), None);
+        assert!(arriving.see(Some((110.0, 110.0)), frame).is_some());
+        // Moving elsewhere does not, nor does a pointer that cannot be read.
+        let mut elsewhere = HoverWatch::default();
+        assert_eq!(elsewhere.see(Some((1.0, 1.0)), frame), None);
+        assert_eq!(elsewhere.see(None, frame), None);
+        assert_eq!(elsewhere.see(Some((2.0, 2.0)), frame), None);
     }
 
     #[test]

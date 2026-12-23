@@ -1387,6 +1387,14 @@
           "cta": "Get lifetime"
         }
       }
+    },
+    "showIntro": {
+      "title": "Talk to your AI agent",
+      "hold": "Hold {key} in any app, talk, let go.",
+      "noKey": "Pick a key, hold it in any app and talk.",
+      "seeHow": "See how",
+      "pickKey": "Pick a key",
+      "notNow": "Not now"
     }
   },
   "notes": {
@@ -1913,6 +1921,7 @@
       "session": "Screen sharing",
       "recordings": "Recordings",
       "transcription": "Transcription",
+      "show": "Show",
       "dictation": "Dictation",
       "menuBar": "Menu bar",
       "systemTray": "System tray",
@@ -1940,7 +1949,7 @@
       "eyebrow": "Welcome to Clipy",
       "title": "Record it once. Everyone can follow it, even your agents.",
       "start": "Get started",
-      "body": "Record your screen, camera and voice, get a link the moment you stop, and hand the recording to Claude Code or Codex as readable context. Let's get you set up.",
+      "body": "Hold a key, talk and point at your screen: your AI agent gets what you said and what you showed. Record videos for people too, with a link the moment you stop. Let's get you set up.",
       "bodyLocal": "Record your screen, camera and voice. The video stays on this {device}, and Clipy writes a transcript and an AREC that AI agents like Claude Code, Codex or Cursor can read. Let's get you set up."
     },
     "signIn": {
@@ -2081,7 +2090,8 @@
       "screenUnconfirmed": "macOS has not confirmed screen access yet. If checking again does not help, restart Clipy; setup comes back afterwards.",
       "windowsUnread": "Clipy couldn't read your Windows privacy settings. Check again, or restart Clipy if this keeps happening.",
       "loginItem": "Open Clipy when I log in",
-      "approve": "(approve it in {settings})"
+      "approve": "(approve it in {settings})",
+      "readyShow": "Try Show first: open your AI agent, hold <key></key>, say what you want and let go. To make a video, open the recorder."
     },
     "visuals": {
       "linkCopied": "Link copied",
@@ -2121,6 +2131,13 @@
       "title": "Where should Clipy save recordings?",
       "body": "Recordings are saved on this {device} while you record. Pick the drive with the most room; a recording needs {needs} free to start.",
       "note": "You can change this any time in Settings, Video & audio."
+    },
+    "show": {
+      "title": "Show your AI agent what you mean",
+      "body": "Hold <key></key> in Claude, ChatGPT, Cursor or any app, talk, and let go. Clipy pastes your words with a recording of your screen, so your agent sees what you see.",
+      "point": "Hold <point></point> while you talk to point at things on the screen.",
+      "turnOn": "Turn on Show",
+      "unsupported": "Show works in an X11 session. Log in to one to talk to your AI agent this way."
     }
   },
   "clipboard": {

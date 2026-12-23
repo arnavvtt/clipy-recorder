@@ -787,6 +787,9 @@ export interface RecordingGateDto {
   gate: RecordingGateLevel | null;
   quota: RecordingQuota | null;
   offer: RecordingOffer | null;
+  /** The gate is for cloud recordings only: the trial still runs, so Show and
+   *  recording on this computer keep working. */
+  localAllowed: boolean;
 }
 
 function isGateLevel(value: unknown): value is RecordingGateLevel {
@@ -842,11 +845,13 @@ export async function getRecordingGate(): Promise<RecordingGateDto> {
     gate?: unknown;
     quota?: unknown;
     offer?: unknown;
+    localAllowed?: unknown;
   }>("get_recording_gate");
   return {
     gate: isGateLevel(raw?.gate) ? raw.gate : null,
     quota: coerceQuota(raw?.quota),
     offer: coerceOffer(raw?.offer),
+    localAllowed: raw?.localAllowed === true,
   };
 }
 
@@ -1568,6 +1573,8 @@ export interface TalkSettingsDto {
   /** Play a sound when a take starts, ends or is thrown away. On by default. */
   sounds: boolean;
   fnUsage: FnUsage | null;
+  /** A Show take has been pasted at least once. */
+  showUsed: boolean;
 }
 
 export function getTalkSettings(): Promise<TalkSettingsDto> {

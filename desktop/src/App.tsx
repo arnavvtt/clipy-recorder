@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import {
   getAuthState,
@@ -10,6 +10,7 @@ import {
   setGuestMode,
   showScreenshotPanel,
   type AuthStateDto,
+  signOut,
 } from "./lib/bridge";
 import Login from "./routes/Login";
 import Home from "./routes/Home";
@@ -126,6 +127,24 @@ function AppRoutes() {
       .catch(() => {});
     return () => controller.abort();
   }, []);
+  // The end-of-trial card on a GitHub install: sign out, and once that lands
+  // carry on as a guest instead of showing Login.
+  const guestAfterSignOut = useRef(false);
+  const useWithoutAccount = async () => {
+    guestAfterSignOut.current = true;
+    try {
+      await signOut();
+    } catch (err) {
+      guestAfterSignOut.current = false;
+      throw err;
+    }
+  };
+  useEffect(() => {
+    if (signedIn || !guestAfterSignOut.current) return;
+    guestAfterSignOut.current = false;
+    setLocalGuest(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signedIn]);
   useEffect(() => {
     if (signedIn && localGuest) setLocalGuest(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -303,7 +322,7 @@ function AppRoutes() {
     );
   }
 
-  if (state.signed_in && state.user) return <Home key={state.user.id} user={state.user} initialLocal={localGuest} />;
+  if (state.signed_in && state.user) return <Home key={state.user.id} user={state.user} initialLocal={localGuest} onUseWithoutAccount={guestMode ? useWithoutAccount : undefined} />;
   // Signed out, Login offers sign-in and "Use without an account". A guest
   // records Local takes, processed on this computer (the Rust preflight and
   // moment selection fall back to on-device when there is no token), and

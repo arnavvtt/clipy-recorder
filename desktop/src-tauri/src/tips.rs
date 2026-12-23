@@ -44,7 +44,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_store::StoreExt;
 
-use crate::paste_fallback::{corner_position, hide_due, MARGIN};
+use crate::paste_fallback::{corner_position, hide_due, HoverWatch, MARGIN};
 use crate::talk::TalkKey;
 
 /// Store key: when the last card went on screen, in Unix seconds.
@@ -796,27 +796,9 @@ fn current_seq() -> Option<u64> {
     STATE.lock().current.as_ref().map(|c| c.dto.seq)
 }
 
-fn pointer_over(app: &AppHandle, window: &tauri::WebviewWindow) -> bool {
-    let (Ok(pointer), Ok(origin), Ok(size)) = (
-        app.cursor_position(),
-        window.outer_position(),
-        window.outer_size(),
-    ) else {
-        return false;
-    };
-    let (left, top) = (f64::from(origin.x), f64::from(origin.y));
-    pointer.x >= left
-        && pointer.x <= left + f64::from(size.width)
-        && pointer.y >= top
-        && pointer.y <= top + f64::from(size.height)
-}
-
 async fn auto_hide(app: AppHandle, seq: u64) {
-    // `hide_due` counts to the paste pop-up's 15 s; start it this far in so
-    // a tip hides at `AUTO_HIDE_MS`.
-    let head_start = crate::paste_fallback::AUTO_HIDE_MS.saturating_sub(AUTO_HIDE_MS);
     let shown = Instant::now();
-    let mut last_hover: Option<Instant> = None;
+    let mut hover = HoverWatch::default();
     loop {
         tokio::time::sleep(Duration::from_millis(250)).await;
         if current_seq() != Some(seq) {
@@ -825,9 +807,6 @@ async fn auto_hide(app: AppHandle, seq: u64) {
         let Some(window) = app.get_webview_window(LABEL) else {
             return;
         };
-        if !window.is_visible().unwrap_or(false) {
-            return;
-        }
         // A take starting while it is up (Linux): gone before capture
         // begins, and back once the take ends.
         if capture_blocks(&app) {
@@ -836,13 +815,9 @@ async fn auto_hide(app: AppHandle, seq: u64) {
         }
         // A pop-up may have come up in the corner since: stay above it.
         place_current(&app, false);
-        let hovered = pointer_over(&app, &window);
-        if hovered {
-            last_hover = Some(Instant::now());
-        }
-        let since_shown = shown.elapsed().as_millis() as u64 + head_start;
-        let since_hover = last_hover.map(|at| at.elapsed().as_millis() as u64);
-        if hide_due(since_shown, since_hover, hovered) {
+        let since_hover = hover.check(&app, &window);
+        let since_shown = shown.elapsed().as_millis() as u64;
+        if hide_due(AUTO_HIDE_MS, since_shown, since_hover) {
             hide_card(&app, Some(seq));
             return;
         }

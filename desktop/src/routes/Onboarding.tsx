@@ -4,6 +4,9 @@ import { open } from "@tauri-apps/plugin-shell";
 import { useTranslations } from "use-intl";
 import { ClipyMark, ClipyWordmark } from "../components/ClipyWordmark";
 import { Switch } from "../components/recorder/ui";
+import { TipArt, useReducedMotion } from "../components/tips/TipArt";
+import { POINTER_KEY, defaultHotkeys, hasKey, inlineKeyLabel } from "../components/tips/tipKeys";
+import "../components/tips/tips.css";
 import { RecordingsDriveChooser, formatSpace, useRecordingsLocation } from "../components/RecordingsLocation";
 import {
   beginSignIn,
@@ -20,6 +23,8 @@ import {
   requestDesktopPermission,
   setLaunchAtLogin,
   getTalkSettings,
+  setTalkSettings,
+  type TalkSettingsDto,
   getDesktopSession,
   type DesktopSessionKind,
   getTranscriptionDictionary,
@@ -453,6 +458,7 @@ export default function Onboarding() {
             {step === "session" && <SessionStep onBack={back} onNext={next} />}
             {step === "recordings" && <RecordingsStep onBack={back} onNext={next} />}
             {step === "transcription" && <TranscriptionStep onBack={back} onNext={next} />}
+            {!LOCAL_EDITION && step === "show" && <ShowStep onBack={back} onNext={next} />}
             {step === "dictation" && <DictationStep onBack={back} onNext={next} />}
             {step === "find" && <FindStep onBack={back} onNext={next} />}
             {step === "done" && (
@@ -513,7 +519,7 @@ function Sidebar({
       data-tauri-drag-region
       className={`flex w-[212px] shrink-0 flex-col border-r border-subtle bg-canvas px-5 pb-6 ${isMacOS ? "pt-12" : "pt-7"}`}
     >
-      <div data-tauri-drag-region className="mb-7 px-1.5">
+      <div data-tauri-drag-region className={`px-1.5 ${STEPS.length > 10 ? "mb-5" : "mb-7"}`}>
         <ClipyWordmark size={24} />
       </div>
       <ol className="flex flex-col gap-0.5">
@@ -532,7 +538,7 @@ function Sidebar({
                 disabled={!reachable || active}
                 onClick={() => onSelect(index)}
                 aria-current={active ? "step" : undefined}
-                className={`flex w-full items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left text-[13px] transition-colors ${
+                className={`flex w-full items-center gap-2.5 rounded-md px-1.5 text-left text-[13px] transition-colors ${STEPS.length > 10 ? "py-1" : "py-1.5"} ${
                   active
                     ? "bg-surface font-semibold text-ink-text shadow-[0_1px_2px_rgba(10,13,22,0.06)]"
                     : reachable
@@ -1305,6 +1311,97 @@ function TranscriptionStep({ onBack, onNext }: { onBack: () => void; onNext: () 
   );
 }
 
+/** The small keycap used in a step's sentences. */
+function KeyName({ children }: { children: ReactNode }) {
+  return (
+    <kbd className="whitespace-nowrap rounded-md border border-strong bg-surface px-1.5 py-0.5 font-sans text-[12px] font-semibold text-ink-text shadow-[0_1px_0_#d0cabe]">
+      {children}
+    </kbd>
+  );
+}
+
+/** The Show key's settings, or null until they are read. */
+function useTalk(): [TalkSettingsDto | null, () => void] {
+  const [talk, setTalk] = useState<TalkSettingsDto | null>(null);
+  const read = useCallback(() => {
+    getTalkSettings().then(setTalk).catch(() => {});
+  }, []);
+  useEffect(read, [read]);
+  return [talk, read];
+}
+
+/** Show: hold a key, talk and point, and the AI agent gets the words and the
+ *  screen. Linux has no key set until the user turns it on here. */
+function ShowStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }) {
+  const t = useDesktopT();
+  const rich = useTranslations("desktop.onboarding.show");
+  const reducedMotion = useReducedMotion();
+  const [talk, readTalk] = useTalk();
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const platform = talk?.platform ?? byPlatform({ mac: "mac" as const, windows: "windows" as const, linux: "linux" as const });
+  const defaultKey: TalkKey = platform === "mac" ? "option" : "right_shift";
+  const on = talk !== null && hasKey(talk.key);
+  const key = inlineKeyLabel(on && talk ? talk.key : defaultKey, platform, t);
+  const unsupported = talk !== null && !(talk.supported && talk.showSupported);
+  const turnOn = () => {
+    setSaving(true);
+    setError(null);
+    setTalkSettings({ key: defaultKey })
+      .then(readTalk)
+      .catch((err) => setError(String(err)))
+      .finally(() => setSaving(false));
+  };
+  return (
+    <StepLayout
+      visual={
+        // The tip card's own drawing, filling the panel at 1.3 times its size.
+        <div className="absolute inset-0">
+          <div className="h-[calc(100%/1.3)] w-[calc(100%/1.3)] origin-top-left scale-[1.3] [&>.tip-art]:!h-full [&>.tip-art]:!rounded-none [&>.tip-art]:!shadow-none">
+            <TipArt
+              tip={{ id: "talkIntro", platform, showKey: on && talk ? talk.key : defaultKey, dictateKey: "off", spaceHandsFree: false }}
+              hotkeys={defaultHotkeys(platform)}
+              t={t}
+              reducedMotion={reducedMotion}
+            />
+          </div>
+        </div>
+      }
+      title={t("onboarding.show.title")}
+      footer={
+        <>
+          <BackButton onClick={onBack} />
+          <PrimaryButton onClick={onNext} autoFocus>
+            {t("onboarding.continue")}
+          </PrimaryButton>
+        </>
+      }
+    >
+      {unsupported ? (
+        <p>{t("onboarding.show.unsupported")}</p>
+      ) : (
+        <>
+          <p>{rich.rich("body", { key: () => <KeyName>{key}</KeyName> })}</p>
+          {talk !== null && !on ? (
+            <div className="mt-3">
+              <SecondaryButton onClick={turnOn} disabled={saving}>
+                {t("onboarding.show.turnOn")}
+              </SecondaryButton>
+            </div>
+          ) : (
+            talk?.key !== "control" && (
+              <p className="mt-2">
+                {rich.rich("point", { point: () => <KeyName>{inlineKeyLabel(POINTER_KEY, platform, t)}</KeyName> })}
+              </p>
+            )
+          )}
+        </>
+      )}
+      {error && <p className="mt-2 text-[12px] text-flash-600">{error}</p>}
+    </StepLayout>
+  );
+}
+
 /** Optional: how dictation works and that Clipy learns the words you fix.
  *  The switch is "Learn from my edits", on unless turned off here or in
  *  Settings. Never blocks setup. */
@@ -1636,6 +1733,10 @@ function DoneStep({
   const [error, setError] = useState<string | null>(null);
   const [loginItem, setLoginItem] = useState<LoginItemStatus>("unavailable");
   const [loginBusy, setLoginBusy] = useState(false);
+  const [talk] = useTalk();
+  const rich = useTranslations("desktop.onboarding.done");
+  const showKey =
+    !LOCAL_EDITION && talk?.supported && talk.showSupported && hasKey(talk.key) ? inlineKeyLabel(talk.key, talk.platform, t) : null;
   const session = useDesktopSession();
   const sessionDetail = session === null ? undefined : t(`onboarding.session.kind.${session}`);
   // The screen grant can go stale while earlier steps skip the deep probe.
@@ -1758,11 +1859,13 @@ function DoneStep({
         </span>
         <p>
           {!blocked
-            ? t(
-                LOCAL_EDITION
-                  ? "onboarding.done.readyLocal"
-                  : "onboarding.done.ready",
-              )
+            ? showKey
+              ? rich.rich("readyShow", { key: () => <KeyName>{showKey}</KeyName> })
+              : t(
+                  LOCAL_EDITION
+                    ? "onboarding.done.readyLocal"
+                    : "onboarding.done.ready",
+                )
             : missingRow
               ? t("onboarding.done.missing")
               : isMacOS

@@ -817,6 +817,9 @@ pub struct TalkSettingsDto {
     /// `dictation`, or `None` when it could not be read. Anything but
     /// `nothing` opens on top of a Fn take, so Settings says how to change it.
     fn_usage: Option<&'static str>,
+    /// A Show take has been pasted at least once, so the recorder stops
+    /// introducing it.
+    show_used: bool,
 }
 
 #[tauri::command]
@@ -840,6 +843,7 @@ pub fn get_talk_settings(app: AppHandle) -> TalkSettingsDto {
         pause_media: pause_media(&app),
         sounds: sounds_on(&app),
         fn_usage: fn_usage(),
+        show_used: tip_triggers::show_used(&app),
     }
 }
 
@@ -1194,6 +1198,15 @@ pub(crate) mod tip_triggers {
 
     pub(crate) fn init(app: &AppHandle) {
         let _ = APP.set(app.clone());
+    }
+
+    /// Whether any Show take was ever pasted.
+    pub(crate) fn show_used(app: &AppHandle) -> bool {
+        app.store(crate::commands::SETTINGS_STORE)
+            .ok()
+            .and_then(|store| store.get(SHOW_PASTES_STORE))
+            .and_then(|count| count.as_u64())
+            .is_some_and(|count| count > 0)
     }
 
     /// Records `tip` as learned, off the caller's thread, once per run.

@@ -863,6 +863,14 @@
           "cta": "Obtener de por vida"
         }
       }
+    },
+    "showIntro": {
+      "title": "Habla con tu agente de IA",
+      "hold": "Mantén {key} en cualquier app, habla y suelta.",
+      "noKey": "Elige una tecla, mantenla pulsada y habla.",
+      "seeHow": "Ver cómo",
+      "pickKey": "Elegir tecla",
+      "notNow": "Ahora no"
     }
   },
   "notes": {
@@ -1215,7 +1223,7 @@
       "eyebrow": "Te damos la bienvenida a Clipy",
       "title": "Grábalo una vez. Todos pueden seguirlo, incluso tus agentes.",
       "start": "Empezar",
-      "body": "Graba tu pantalla, tu cámara y tu voz, obtén un enlace en cuanto te detengas y pasa la grabación a Claude Code o Codex como contexto legible. Vamos a dejarlo todo listo.",
+      "body": "Mantén pulsada una tecla, habla y señala tu pantalla: tu agente de IA recibe lo que dijiste y lo que mostraste. Graba también videos para otras personas, con un enlace en cuanto te detengas. Vamos a dejarlo todo listo.",
       "bodyLocal": "Graba tu pantalla, tu cámara y tu voz. El video se queda en esta {device} y Clipy genera una transcripción y un AREC que pueden leer agentes de IA como Claude Code, Codex o Cursor. Vamos a configurar la aplicación."
     },
     "signIn": {
@@ -1308,7 +1316,8 @@
       "screenUnconfirmed": "macOS todavía no confirmó el acceso a la pantalla. Si volver a comprobar no ayuda, reinicia Clipy; la configuración vuelve después.",
       "windowsUnread": "Clipy no pudo leer la configuración de privacidad de Windows. Vuelve a comprobar o reinicia Clipy si sigue pasando.",
       "loginItem": "Abrir Clipy al iniciar sesión",
-      "approve": "(apruébalo en {settings})"
+      "approve": "(apruébalo en {settings})",
+      "readyShow": "Prueba Show primero: abre tu agente de IA, mantén pulsada <key></key>, di lo que quieres y suéltala. Para hacer un video, abre la grabadora."
     },
     "visuals": {
       "linkCopied": "Enlace copiado",
@@ -1332,6 +1341,13 @@
       "trayTime": "9:41",
       "trayDay": "martes",
       "startRecording": "Empezar a grabar"
+    },
+    "show": {
+      "title": "Muéstrale a tu agente de IA lo que quieres decir",
+      "body": "Mantén pulsada <key></key> en Claude, ChatGPT, Cursor o cualquier app, habla y suéltala. Clipy pega tus palabras con una grabación de tu pantalla, para que tu agente vea lo que tú ves.",
+      "point": "Mantén pulsada <point></point> mientras hablas para señalar cosas en la pantalla.",
+      "turnOn": "Activar Show",
+      "unsupported": "Show funciona en una sesión X11. Inicia una para hablar así con tu agente de IA."
     }
   },
   "clipboard": {

@@ -863,6 +863,14 @@
           "cta": "获取终身版"
         }
       }
+    },
+    "showIntro": {
+      "title": "与你的 AI 智能体对话",
+      "hold": "在任何应用中按住 {key} 说话，然后松开。",
+      "noKey": "选择一个键，按住并说话。",
+      "seeHow": "查看用法",
+      "pickKey": "选择按键",
+      "notNow": "以后再说"
     }
   },
   "notes": {
@@ -1215,7 +1223,7 @@
       "eyebrow": "欢迎使用 Clipy",
       "title": "录一次，人人都能看懂，你的智能体也一样。",
       "start": "开始",
-      "body": "录制你的屏幕、摄像头和声音，一停止就拿到链接，还能把录制内容作为可读上下文交给 Claude Code 或 Codex。我们来完成设置吧。",
+      "body": "按住一个键，边说边指向屏幕：你的 AI 智能体会收到你说的话和展示的内容。也可以为他人录制视频，一停止就拿到链接。我们来完成设置吧。",
       "bodyLocal": "录制你的屏幕、摄像头画面和声音。视频保存在这台 {device} 上，Clipy 会生成转录文本和 AREC 文件，供 Claude Code、Codex 或 Cursor 等 AI 智能体读取。现在开始设置吧。"
     },
     "signIn": {
@@ -1308,7 +1316,8 @@
       "screenUnconfirmed": "macOS 尚未确认屏幕访问权限。如果再次检查没有帮助，请重启 Clipy，之后会回到设置。",
       "windowsUnread": "Clipy 无法读取你的 Windows 隐私设置。请再次检查；如果问题持续，请重启 Clipy。",
       "loginItem": "登录时打开 Clipy",
-      "approve": "（请在{settings}中批准）"
+      "approve": "（请在{settings}中批准）",
+      "readyShow": "先试试 Show：打开你的 AI 智能体，按住 <key></key>，说出你的需求，然后松开。要制作视频，请打开录制器。"
     },
     "visuals": {
       "linkCopied": "链接已复制",
@@ -1332,6 +1341,13 @@
       "trayTime": "9:41",
       "trayDay": "星期二",
       "startRecording": "开始录制"
+    },
+    "show": {
+      "title": "把你的意思展示给 AI 智能体",
+      "body": "在 Claude、ChatGPT、Cursor 或任何应用中按住 <key></key> 说话，然后松开。Clipy 会粘贴你说的话和屏幕录制，让智能体看到你看到的内容。",
+      "point": "说话时按住 <point></point>，即可指向屏幕上的内容。",
+      "turnOn": "开启 Show",
+      "unsupported": "Show 需要 X11 会话。登录 X11 会话后，就能这样与你的 AI 智能体对话。"
     }
   },
   "clipboard": {
