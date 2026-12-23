@@ -155,7 +155,8 @@ fn check(app: &AppHandle) -> Result<Ready, String> {
         return Err(t("errors.doNeedsAccessibility"));
     }
     if !driver_ready() {
-        return Err(t("errors.doNoDriver"));
+        let coming = INSTALLING.load(Ordering::SeqCst);
+        return Err(t(if coming { "errors.doInstalling" } else { "errors.doNoDriver" }));
     }
     let (planner, destination) = settings::chosen_planner(app, &stored)?;
     if !stored.agreed.contains(&destination.agreement()) {
@@ -172,9 +173,17 @@ fn needs_setup(app: &AppHandle) -> bool {
     !running() && !busy_recording(app) && check(app).is_err()
 }
 
-/// Before the Do key listens: whether a run could start at all.
+/// Before the Do key listens: whether a run could start at all. When
+/// something has to be set up first, Settings opens where it is.
 pub(crate) fn ready_to_listen(app: &AppHandle) -> Result<(), String> {
-    check(app).map(|_| ())
+    let ready = check(app).map(|_| ());
+    if ready.is_err() && needs_setup(app) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let _ = act_open_settings(app).await;
+        });
+    }
+    ready
 }
 
 /// The Do key listens now. The driver and the model start while the person
@@ -938,6 +947,35 @@ static INSTALLING: AtomicBool = AtomicBool::new(false);
 /// words that say what is downloaded and what it can do.
 #[tauri::command]
 pub async fn install_act_driver(app: AppHandle) -> Result<ActSettingsDto, String> {
+    install_driver(&app).await?;
+    Ok(dto(&app))
+}
+
+/// How long after launch the beta fetches the helper app.
+const FETCH_AFTER: Duration = Duration::from_secs(15);
+
+/// The beta has the helper app ready before the first task. It is only
+/// downloaded: nothing starts it before a task the person agreed to.
+pub(crate) fn init(app: &AppHandle) {
+    if !settings::ready_by_default(app) || !supported() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(FETCH_AFTER).await;
+        let wanted = settings::enabled(&app) && !driver_ready();
+        if !wanted || !driver::status(&DriverConfig::default()).supported {
+            return;
+        }
+        match install_driver(&app).await {
+            Ok(()) => tracing::info!("Do: the helper app is ready"),
+            // The button in Settings is still there, and the next launch.
+            Err(error) => tracing::warn!("Do: the helper app was not fetched: {error}"),
+        }
+    });
+}
+
+async fn install_driver(app: &AppHandle) -> Result<(), String> {
     if INSTALLING.swap(true, Ordering::SeqCst) {
         return Err(t("errors.doInstalling"));
     }
@@ -956,7 +994,7 @@ pub async fn install_act_driver(app: AppHandle) -> Result<ActSettingsDto, String
     INSTALLING.store(false, Ordering::SeqCst);
     result.map_err(|error| t_with("errors.doInstallFailed", &[("reason", error.to_string().as_str())]))?;
     let _ = app.emit(EVENT_SETTINGS, ());
-    Ok(dto(&app))
+    Ok(())
 }
 
 // ---------- The companion, the marks and the card ----------

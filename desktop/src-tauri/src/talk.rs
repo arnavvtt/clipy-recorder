@@ -720,11 +720,28 @@ pub(crate) fn talk_keys(app: &AppHandle) -> (TalkKey, TalkKey) {
     }
 }
 
-/// The Do key that listens: Off unless Do is on, a key was picked, this
-/// platform can use it and neither Show nor Dictate has it. There is no
-/// default key, and an older key always wins a clash.
-pub(crate) fn resolve_do_key(on: bool, chosen: Option<TalkKey>, others: (TalkKey, TalkKey)) -> TalkKey {
+/// The Do key in the beta until one is picked. Alone it is hardly ever pressed
+/// on a Mac; on Windows and Linux it is the Show key, so there it is
+/// Ctrl+Shift+Space.
+fn beta_do_key(mac: bool) -> Option<TalkKey> {
+    if mac {
+        Some(TalkKey::RightShift)
+    } else {
+        TalkKey::parse("Ctrl+Shift+Space")
+    }
+}
+
+/// The Do key that listens: Off unless Do is on, this platform can use the
+/// key and neither Show nor Dictate has it. Only the beta has a default, and
+/// an older key always wins a clash.
+pub(crate) fn resolve_do_key(
+    on: bool,
+    chosen: Option<TalkKey>,
+    default: Option<TalkKey>,
+    others: (TalkKey, TalkKey),
+) -> TalkKey {
     chosen
+        .or(default)
         .filter(|key| on && !key.overlaps(others.0) && !key.overlaps(others.1))
         .unwrap_or(TalkKey::Off)
 }
@@ -766,10 +783,13 @@ fn keep_earlier_dictate_key(app: &AppHandle) {
 pub(crate) fn listening_keys(app: &AppHandle) -> [TalkKey; 3] {
     let (show, dictate) = talk_keys(app);
     let chosen = stored_key(app, DO_KEY_STORE).filter(|key| key_allowed_here(*key, TalkKind::Do).is_ok());
+    let default = crate::act::settings::ready_by_default(app)
+        .then(|| beta_do_key(cfg!(target_os = "macos")))
+        .flatten();
     [
         show,
         dictate,
-        resolve_do_key(crate::act::settings::enabled(app), chosen, (show, dictate)),
+        resolve_do_key(crate::act::settings::enabled(app), chosen, default, (show, dictate)),
     ]
 }
 
@@ -5244,12 +5264,21 @@ mod tests {
     #[test]
     fn the_do_key_is_off_until_picked_and_yields_to_show_and_dictate() {
         let others = (TalkKey::Option, TalkKey::Fn);
-        assert_eq!(resolve_do_key(true, None, others), TalkKey::Off, "no default key");
-        assert_eq!(resolve_do_key(false, Some(TalkKey::Control), others), TalkKey::Off, "Do is off");
-        assert_eq!(resolve_do_key(true, Some(TalkKey::Control), others), TalkKey::Control);
-        assert_eq!(resolve_do_key(true, Some(TalkKey::Fn), others), TalkKey::Off);
+        assert_eq!(resolve_do_key(true, None, None, others), TalkKey::Off, "no default key");
+        assert_eq!(resolve_do_key(false, Some(TalkKey::Control), None, others), TalkKey::Off, "Do is off");
+        assert_eq!(resolve_do_key(true, Some(TalkKey::Control), None, others), TalkKey::Control);
+        assert_eq!(resolve_do_key(true, Some(TalkKey::Fn), None, others), TalkKey::Off);
         // Option holds Right Option too.
-        assert_eq!(resolve_do_key(true, Some(TalkKey::RightOption), others), TalkKey::Off);
+        assert_eq!(resolve_do_key(true, Some(TalkKey::RightOption), None, others), TalkKey::Off);
+        // The beta has one, which gives way like any other.
+        let mac = beta_do_key(true);
+        assert_eq!(resolve_do_key(true, None, mac, MAC_DEFAULT_KEYS), TalkKey::RightShift);
+        assert_eq!(resolve_do_key(false, None, mac, MAC_DEFAULT_KEYS), TalkKey::Off);
+        assert_eq!(resolve_do_key(true, Some(TalkKey::Off), mac, MAC_DEFAULT_KEYS), TalkKey::Off, "cleared");
+        assert_eq!(resolve_do_key(true, None, mac, (TalkKey::RightShift, TalkKey::Fn)), TalkKey::Off);
+        let pc = beta_do_key(false);
+        assert_eq!(resolve_do_key(true, None, pc, WINDOWS_DEFAULT_KEYS).as_str(), "Ctrl+Shift+Space");
+        assert_eq!(combo::refusal(pc.unwrap(), TalkKind::Do), None);
     }
 
     #[test]

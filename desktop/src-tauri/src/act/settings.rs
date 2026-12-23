@@ -1,7 +1,8 @@
 //! What the person chose for Do: on or off, how far it may go, whose model
 //! decides the next step, and what they agreed to.
 //!
-//! Nothing here is on by default. A run also needs an agreement for exactly
+//! Do is off until it is turned on, except in the beta, where it is ready to
+//! try ([`ready_by_default`]). In both, a run needs an agreement for exactly
 //! where its data goes ([`Destination::agreement`]): choosing another model,
 //! or turning pictures on, asks again before anything is sent there.
 
@@ -217,12 +218,29 @@ fn runs_in_the_cloud(model: &str) -> bool {
     model.ends_with("-cloud") || model.ends_with(":cloud")
 }
 
+/// The beta has Do on, with a key and its helper app, until the person says
+/// otherwise. What a task sends still needs their agreement.
+pub(crate) fn ready_by_default<R: Runtime>(app: &AppHandle<R>) -> bool {
+    is_beta(&app.config().identifier)
+}
+
+fn is_beta(identifier: &str) -> bool {
+    identifier.ends_with(".beta")
+}
+
+fn before_any_choice(beta: bool) -> Stored {
+    Stored {
+        enabled: beta,
+        ..Stored::default()
+    }
+}
+
 pub(crate) fn load<R: Runtime>(app: &AppHandle<R>) -> Stored {
     app.store(crate::commands::SETTINGS_STORE)
         .ok()
         .and_then(|store| store.get(STORE_KEY))
         .and_then(|value| serde_json::from_value(value).ok())
-        .unwrap_or_default()
+        .unwrap_or_else(|| before_any_choice(ready_by_default(app)))
 }
 
 pub(crate) fn save(app: &AppHandle, stored: &Stored) -> Result<(), String> {
@@ -276,6 +294,16 @@ mod tests {
         assert!(!stored.enabled && !stored.drive_allowed && !stored.pictures);
         assert!(stored.agreed.is_empty());
         assert_eq!(stored.effective_mode(), Mode::Background);
+    }
+
+    #[test]
+    fn the_beta_starts_with_do_on_and_nothing_agreed_to() {
+        assert!(is_beta("online.clipy.desktop.beta"));
+        assert!(!is_beta("online.clipy.desktop"));
+        assert_eq!(before_any_choice(false), Stored::default());
+        let beta = before_any_choice(true);
+        assert!(beta.enabled && beta.agreed.is_empty() && !beta.drive_allowed);
+        assert_eq!(beta.effective_mode(), Mode::Background);
     }
 
     #[test]

@@ -879,16 +879,16 @@
     },
     "do": {
       "beta": "Beta",
-      "intro": "Say or type a task and Clipy does it in your apps, or shows you where to click. It is off until you turn it on here.",
+      "intro": "Say or type a task and Clipy does it in your apps, or shows you where to click.",
       "unsupported": "Do needs an X11 session on Linux. On Wayland, apps cannot see Esc outside their own window, so nothing could stop a task.",
       "enable": {
         "title": "Turn on Do",
-        "subtitle": "Adds \"Do a Task\" to the Clipy menu, and a key you can hold to say the task."
+        "subtitle": "Adds \"Do a Task\" to the Clipy menu, and a key to say the task with."
       },
       "key": {
         "title": "Do key",
         "none": "No key yet. Pick one under Shortcuts, or use the Clipy menu.",
-        "set": "Hold {key}, say the task, let go.",
+        "set": "Tap {key}, say the task, then pause. Tap again to finish.",
         "button": "Shortcuts",
         "unavailable": "Speaking a task is not available on this computer. Use the Clipy menu to type one."
       },

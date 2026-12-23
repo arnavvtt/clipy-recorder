@@ -884,6 +884,7 @@ pub fn run() {
             whats_new::init(app.handle());
             pointer::init(app.handle());
             talk::init(app.handle());
+            act::init(app.handle());
             transcription_dictionary::init(app.handle());
             transcript_cleanup::init(app.handle());
             dictation_style::init(app.handle());

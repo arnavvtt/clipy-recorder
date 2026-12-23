@@ -113,6 +113,16 @@ export function DoTab({ onShortcuts }: { onShortcuts: () => void }) {
     : caps.length > 0
       ? t("key.set", { key: caps.join(" ") })
       : t("key.none");
+  // What is still missing comes first, so a first task is a button away.
+  const missing = !settings.agreed || !settings.driver.ready;
+  const setup = (
+    <>
+      <SectionTitle>{t("setupTitle")}</SectionTitle>
+      <DataAgreement settings={settings} saving={saving} onAgree={(to) => void run(() => agreeAct(to))} />
+      <Helper settings={settings} onChanged={setSettings} />
+      {isMacOS && <Permissions />}
+    </>
+  );
   const picturesOffered = settings.brain === "provider" || settings.brain === "local";
 
   return (
@@ -129,6 +139,7 @@ export function DoTab({ onShortcuts }: { onShortcuts: () => void }) {
       />
       {settings.enabled && (
         <>
+          {missing && setup}
           <SettingRow
             title={t("key.title")}
             subtitle={keyHint}
@@ -188,10 +199,7 @@ export function DoTab({ onShortcuts }: { onShortcuts: () => void }) {
             />
           )}
 
-          <SectionTitle>{t("setupTitle")}</SectionTitle>
-          <DataAgreement settings={settings} saving={saving} onAgree={(to) => void run(() => agreeAct(to))} />
-          <Helper settings={settings} onChanged={setSettings} />
-          {isMacOS && <Permissions />}
+          {!missing && setup}
           <SettingRow
             title={t("record.title")}
             subtitle={t("record.subtitle")}
