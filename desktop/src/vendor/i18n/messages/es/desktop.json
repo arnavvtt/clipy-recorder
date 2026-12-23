@@ -544,8 +544,6 @@
     }
   },
   "ui": {
-    "on": "Activada",
-    "off": "Desactivada",
     "back": "Atrás",
     "more": "Más"
   },
@@ -792,6 +790,7 @@
       "settingsUnavailable": "Ajustes de cámara no disponibles: {error}",
       "permissionList": "Se necesita permiso de cámara para usar la burbuja de cámara. Activa el acceso a la Cámara para Clipy en Ajustes del Sistema.",
       "listFailed": "No se pudieron listar las cámaras: {error}",
+      "off": "Cámara apagada",
       "systemDefault": "Cámara predeterminada del sistema",
       "choose": "Elige una cámara",
       "turnOff": "Desactivar cámara",
@@ -876,6 +875,16 @@
       "localEditionHint": "El video, el AREC y la transcripción se guardan en esta {device}",
       "whatLocal": "Qué hace Local AI",
       "preferences": "Preferencias de grabación"
+    },
+    "localInfo": {
+      "title": "Local AI",
+      "stays": "El video y las capturas de pantalla se quedan en este {device}.",
+      "sent": "Mientras tienes la sesión iniciada, el audio va a Clipy para transcribirse, y tus palabras y clics ayudan a elegir los momentos clave.",
+      "nothingSent": "No se envía nada a Clipy.",
+      "agent": "Cuando está lista, la ruta se copia. Pégala en tu agente de IA para mostrarle lo que grabaste.",
+      "share": "¿Quieres un enlace para enviar a alguien? Elige Nube o sube la grabación después.",
+      "knowMore": "Más información",
+      "close": "Cerrar"
     },
     "whatToRecord": "Qué grabar",
     "hoverWindow": "Pasa el cursor sobre una ventana para seleccionarla…",

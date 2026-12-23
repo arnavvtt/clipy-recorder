@@ -161,36 +161,76 @@ export function Icon({ name, size = 20, className }: { name: IconName; size?: nu
   }
 }
 
-/** The "On" / "Off" chip that lives at the right end of a device row. */
-export function OnOffPill({
-  on,
-  onClick,
-  disabled,
+/**
+ * A camera or microphone row: pressing it anywhere turns the device on or
+ * off, and the arrow at its right end opens the list of devices. The icon
+ * tile, the label and `on` say which it is, so there is no separate chip.
+ */
+export function DeviceRow({
+  icon,
   label,
+  on,
+  onToggle,
+  toggleLabel,
+  toggleDisabled = false,
+  onChoose,
+  chooseLabel,
+  choosing,
+  children,
 }: {
-  on: boolean;
-  onClick: () => void;
-  disabled?: boolean;
+  icon: IconName;
   label: string;
+  on: boolean;
+  onToggle: () => void;
+  /** What pressing the row does ("Turn camera on"), or why it cannot. */
+  toggleLabel: string;
+  toggleDisabled?: boolean;
+  onChoose: () => void;
+  chooseLabel: string;
+  choosing: boolean;
+  children?: ReactNode;
 }) {
-  const t = useTranslations("desktop.ui");
+  const id = useId();
+  // Two buttons side by side in one card: buttons cannot nest, and the row's
+  // own button has to stay readable as a switch.
   return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      disabled={disabled}
-      onClick={(e) => {
-        e.stopPropagation();
-        onClick();
-      }}
-      className={`clipy-press shrink-0 rounded-full px-3 py-1.5 text-[13px] font-semibold leading-none ${
-        on ? "bg-emerald-700 text-white hover:bg-emerald-800" : "bg-stone-500 text-white hover:bg-ink-600"
-      } disabled:opacity-50`}
+    <div
+      className="relative flex w-full items-stretch overflow-hidden rounded-2xl border border-subtle bg-surface shadow-raise hover:border-strong"
+      style={{ minHeight: 52 }}
     >
-      {on ? t("on") : t("off")}
-    </button>
+      {children}
+      <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={toggleLabel}
+        aria-describedby={id}
+        title={toggleLabel}
+        disabled={toggleDisabled}
+        onClick={onToggle}
+        className="clipy-press relative z-10 flex min-w-0 flex-1 items-center gap-2.5 rounded-l-2xl pl-2.5 text-left disabled:cursor-default"
+      >
+        <span
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] transition-colors ${
+            on ? "bg-emerald-700 text-white" : "bg-row text-ink-secondary"
+          }`}
+        >
+          <Icon name={icon} size={20} />
+        </span>
+        <span id={id} className={`min-w-0 flex-1 truncate text-[15.5px] font-semibold ${on ? "text-ink-text" : "text-ink-secondary"}`}>{label}</span>
+      </button>
+      <button
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={choosing}
+        aria-label={chooseLabel}
+        title={chooseLabel}
+        onClick={onChoose}
+        className="clipy-press relative z-10 my-1.5 mr-1.5 flex w-10 shrink-0 items-center justify-center rounded-xl text-ink-secondary hover:bg-row hover:text-ink-text"
+      >
+        <Icon name="chevronDown" size={20} />
+      </button>
+    </div>
   );
 }
 
@@ -213,7 +253,7 @@ export function Row({
   className?: string;
 }) {
   // A div with button semantics rather than a <button>: the trailing slot
-  // holds its own button (the On/Off chip), and buttons cannot nest.
+  // can hold its own button, and buttons cannot nest.
   return (
     <div
       role={onClick ? "button" : undefined}

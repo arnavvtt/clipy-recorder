@@ -1022,8 +1022,6 @@
     }
   },
   "ui": {
-    "on": "On",
-    "off": "Off",
     "back": "Back",
     "more": "More"
   },
@@ -1297,6 +1295,7 @@
       "settingsUnavailable": "Camera settings unavailable: {error}",
       "permissionList": "Camera permission is needed to use the webcam bubble. Enable Camera access for Clipy in System Settings.",
       "listFailed": "Could not list camera devices: {error}",
+      "off": "Camera off",
       "systemDefault": "System default camera",
       "choose": "Choose a camera",
       "turnOff": "Turn camera off",
@@ -1394,6 +1393,16 @@
       "localEditionHint": "Video, AREC and transcript are saved on this {device}",
       "whatLocal": "What Local AI does",
       "preferences": "Recording preferences"
+    },
+    "localInfo": {
+      "title": "Local AI",
+      "stays": "Your video and screenshots stay on this {device}.",
+      "sent": "While you're signed in, the audio goes to Clipy to be transcribed, and your words and clicks help pick the key moments.",
+      "nothingSent": "Nothing is sent to Clipy.",
+      "agent": "When it's ready, the path is copied. Paste it to your AI agent to show it what you recorded.",
+      "share": "Want a link to send someone? Choose Cloud, or upload the recording later.",
+      "knowMore": "Know more",
+      "close": "Close"
     },
     "whatToRecord": "What to record",
     "hoverWindow": "Hover over a window to select…",

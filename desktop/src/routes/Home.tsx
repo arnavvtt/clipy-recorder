@@ -150,10 +150,11 @@ import { useSettingsWindowHost, type SettingsHostProps } from "../components/rec
 import { AccountMenu } from "../components/recorder/AccountMenu";
 import { isWindowOnlyCapture, windowOnlyCameraNote, windowSourceHint, windowSourceNote } from "../lib/windowCapture";
 import { useDesktopT, type DesktopT } from "../lib/messages";
-import { Icon, Menu, OnOffPill, PrimaryButton, Row, ScreenHeader, type MenuItem, SectionTitle } from "../components/recorder/ui";
+import { DeviceRow, Icon, Menu, PrimaryButton, Row, ScreenHeader, type MenuItem, SectionTitle } from "../components/recorder/ui";
 import { APP_NAME, LOCAL_EDITION, LOCAL_PROJECT_URL } from "../lib/edition";
 import { useMacAppRecordsScreen } from "../lib/olderMacos";
 import { LocalDestination } from "../edition-local/LocalDestination";
+import { LocalAiCard } from "../components/recorder/LocalAiCard";
 import { LocalPitchBanner } from "../components/LocalPitchBanner";
 import { ShowIntroCard, useShowIntro } from "../components/ShowIntroCard";
 
@@ -2731,12 +2732,21 @@ export default function Home({ user, onCloud, initialLocal = false, onUseWithout
 
   const displays = sources?.displays ?? [];
   const windows = sources?.windows ?? [];
-  const [rowMenu, setRowMenu] = useState<"source" | "camera" | "mic" | null>(null);
+  const [rowMenu, setRowMenu] = useState<"source" | "camera" | "mic" | "localInfo" | null>(null);
   const sourceChoice: SourceChoice = cameraOnly ? "camera" : sourceTab;
-  const cameraArmed = cameraOnly || webcamOn;
-  const cameraLabel =
-    (webcamDeviceId && webcamDevices.find((d) => d.id === webcamDeviceId)?.name) ||
-    (webcamDevices[0]?.name ?? t("home.camera.systemDefault"));
+  const cameraShown = webcamOn && !windowOnly;
+  const cameraLabel = !cameraOnly && !cameraShown
+    ? t("home.camera.off")
+    : (webcamDeviceId && webcamDevices.find((d) => d.id === webcamDeviceId)?.name) ||
+      (webcamDevices[0]?.name ?? t("home.camera.systemDefault"));
+  const cameraToggleBlocked = windowOnly || webcamBusy || startingRecording || !recordingSettingsLoaded;
+  /** Choosing a camera also turns it on, as choosing a microphone does. */
+  const chooseCamera = (value: string) => {
+    const id = value || (cameraOnly ? preferredWebcamDeviceId(webcamDevices, null) : null);
+    webcamDeviceIdRef.current = id;
+    setWebcamDeviceId(id);
+    if (!cameraOnly && !webcamOn && !cameraToggleBlocked) void toggleWebcam(true);
+  };
   const micLabel = !audioOptions.includeMic
     ? t("home.mic.off")
     : (resolvedAudioOptions().micDeviceId && audioDevices.find((d) => d.id === resolvedAudioOptions().micDeviceId)?.name) ||
@@ -3297,7 +3307,7 @@ export default function Home({ user, onCloud, initialLocal = false, onUseWithout
         )}
 
         {phase === "idle" && captureSetupComplete && !gated && captureMode === "video" && (
-          <div className="flex items-center gap-1 px-4 pb-2.5 pt-0.5">
+          <div className="relative flex items-center gap-1 px-4 pb-2.5 pt-0.5">
             {/* Full width with an icon and a hint on each side, so the
                 destination is obvious before Start. The sheet itself also
                 changes look per mode (lib/recorderLook.ts): light for Cloud,
@@ -3351,7 +3361,9 @@ export default function Home({ user, onCloud, initialLocal = false, onUseWithout
               type="button"
               aria-label={t("home.destination.whatLocal")}
               title={t("home.destination.whatLocal")}
-              onClick={() => void open(LOCAL_GUIDE_URL).catch((err) => setError(String(err)))}
+              aria-haspopup="dialog"
+              aria-expanded={rowMenu === "localInfo"}
+              onClick={() => setRowMenu("localInfo")}
               className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-ink-secondary transition-colors hover:bg-row hover:text-ink-text"
             >
               <Icon name="info" size={16} />
@@ -3368,6 +3380,11 @@ export default function Home({ user, onCloud, initialLocal = false, onUseWithout
             >
               <Icon name="settings" size={16} />
             </button>
+            <LocalAiCard
+              open={rowMenu === "localInfo"}
+              onClose={() => setRowMenu(null)}
+              onKnowMore={() => void open(LOCAL_GUIDE_URL).catch((err) => setError(String(err)))}
+            />
           </div>
         )}
 
@@ -3508,57 +3525,54 @@ export default function Home({ user, onCloud, initialLocal = false, onUseWithout
             {!captureSetupComplete && <SetupCard onOpen={() => void showOnboardingWindow().catch((err) => setError(String(err)))} />}
             {captureSetupComplete && (<>
             <div className="relative">
-              <Row
-                icon={cameraArmed ? "camera" : "cameraOff"}
-                label={cameraLabel}
-                onClick={() => setRowMenu("camera")}
-                title={t("home.camera.choose")}
-                trailing={
-                  cameraOnly ? (
-                    <Icon name="chevronDown" size={20} className="text-ink-secondary" />
-                  ) : (
-                    <OnOffPill
-                      on={webcamOn && !windowOnly}
-                      disabled={windowOnly || webcamBusy || startingRecording || !recordingSettingsLoaded}
-                      onClick={() => void toggleWebcam(!webcamOn)}
-                      label={windowOnly ? windowOnlyCameraNote(t) : webcamOn ? t("home.camera.turnOff") : t("home.camera.turnOn")}
-                    />
-                  )
-                }
-              />
+              {cameraOnly ? (
+                // This source is the camera, so there is nothing to turn off.
+                <Row
+                  icon="camera"
+                  label={cameraLabel}
+                  onClick={() => setRowMenu("camera")}
+                  title={t("home.camera.choose")}
+                  trailing={<Icon name="chevronDown" size={20} className="text-ink-secondary" />}
+                />
+              ) : (
+                <DeviceRow
+                  icon={cameraShown ? "camera" : "cameraOff"}
+                  label={cameraLabel}
+                  on={cameraShown}
+                  onToggle={() => void toggleWebcam(!webcamOn)}
+                  toggleLabel={windowOnly ? windowOnlyCameraNote(t) : webcamOn ? t("home.camera.turnOff") : t("home.camera.turnOn")}
+                  toggleDisabled={cameraToggleBlocked}
+                  onChoose={() => setRowMenu("camera")}
+                  chooseLabel={t("home.camera.choose")}
+                  choosing={rowMenu === "camera"}
+                />
+              )}
               <Menu<string>
                 open={rowMenu === "camera"}
                 onClose={() => setRowMenu(null)}
                 items={[{ value: "", label: t("home.camera.systemDefault"), icon: "camera" }, ...webcamDevices.map((d) => ({ value: d.id, label: d.name }))]}
                 value={webcamDeviceId ?? ""}
-                onSelect={(v) => setWebcamDeviceId(v || (cameraOnly ? preferredWebcamDeviceId(webcamDevices, null) : null))}
+                onSelect={chooseCamera}
                 ariaLabel={t("home.camera.menuLabel")}
               />
             </div>
             {webcamError && <p className="px-1 text-[12px] leading-snug text-flash-600">{webcamError}</p>}
 
             <div className="relative">
-              <Row
+              <DeviceRow
                 icon={audioOptions.includeMic ? "mic" : "micOff"}
                 label={micLabel}
-                onClick={() => setRowMenu("mic")}
-                title={t("home.mic.choose")}
-                trailing={
-                  <OnOffPill
-                    on={audioOptions.includeMic}
-                    onClick={() =>
-                      setAudioOptions((prev) =>
-                        prev.includeMic ? { ...prev, includeMic: false } : { ...prev, includeMic: true },
-                      )
-                    }
-                    label={audioOptions.includeMic ? t("home.mic.turnOff") : t("home.mic.turnOn")}
-                  />
-                }
+                on={audioOptions.includeMic}
+                onToggle={() => setAudioOptions((prev) => ({ ...prev, includeMic: !prev.includeMic }))}
+                toggleLabel={audioOptions.includeMic ? t("home.mic.turnOff") : t("home.mic.turnOn")}
+                onChoose={() => setRowMenu("mic")}
+                chooseLabel={t("home.mic.choose")}
+                choosing={rowMenu === "mic"}
               >
                 {audioOptions.includeMic && (
                   <div className="clipy-water" aria-hidden />
                 )}
-              </Row>
+              </DeviceRow>
               <Menu<string>
                 open={rowMenu === "mic"}
                 onClose={() => setRowMenu(null)}

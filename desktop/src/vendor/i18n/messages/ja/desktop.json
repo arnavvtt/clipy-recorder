@@ -544,8 +544,6 @@
     }
   },
   "ui": {
-    "on": "オン",
-    "off": "オフ",
     "back": "戻る",
     "more": "その他"
   },
@@ -792,6 +790,7 @@
       "settingsUnavailable": "カメラの設定を使用できません：{error}",
       "permissionList": "カメラバブルを使うにはカメラの許可が必要です。システム設定で Clipy のカメラへのアクセスを有効にしてください。",
       "listFailed": "カメラデバイスを一覧表示できませんでした：{error}",
+      "off": "カメラはオフ",
       "systemDefault": "システムのデフォルトカメラ",
       "choose": "カメラを選択",
       "turnOff": "カメラをオフ",
@@ -876,6 +875,16 @@
       "localEditionHint": "動画、AREC、文字起こしはこの {device} に保存されます",
       "whatLocal": "Local AI でできること",
       "preferences": "録画の環境設定"
+    },
+    "localInfo": {
+      "title": "Local AI",
+      "stays": "動画とスクリーンショットはこの {device} に残ります。",
+      "sent": "サインイン中は、音声が文字起こしのために Clipy に送信され、話した言葉とクリックがキーモーメントの選択に使われます。",
+      "nothingSent": "Clipy には何も送信されません。",
+      "agent": "準備ができるとパスがコピーされます。AI エージェントに貼り付けると、録画した内容を見せられます。",
+      "share": "誰かにリンクを送りたいときは、クラウドを選ぶか、あとで録画をアップロードしてください。",
+      "knowMore": "詳しく見る",
+      "close": "閉じる"
     },
     "whatToRecord": "録画する対象",
     "hoverWindow": "ウィンドウにカーソルを合わせて選択…",

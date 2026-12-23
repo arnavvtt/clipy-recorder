@@ -544,8 +544,6 @@
     }
   },
   "ui": {
-    "on": "开",
-    "off": "关",
     "back": "返回",
     "more": "更多"
   },
@@ -792,6 +790,7 @@
       "settingsUnavailable": "摄像头设置不可用：{error}",
       "permissionList": "使用摄像头气泡需要摄像头权限。请在“系统设置”中为 Clipy 开启摄像头访问。",
       "listFailed": "无法列出摄像头设备：{error}",
+      "off": "摄像头已关闭",
       "systemDefault": "系统默认摄像头",
       "choose": "选择摄像头",
       "turnOff": "关闭摄像头",
@@ -876,6 +875,16 @@
       "localEditionHint": "视频、AREC 和转录文本都保存在这台 {device} 上",
       "whatLocal": "Local AI 能做什么",
       "preferences": "录制偏好设置"
+    },
+    "localInfo": {
+      "title": "Local AI",
+      "stays": "视频和截图保留在这台 {device} 上。",
+      "sent": "登录后，音频会发送到 Clipy 进行转写，你说的话和点击会用来挑选关键时刻。",
+      "nothingSent": "不会向 Clipy 发送任何内容。",
+      "agent": "处理完成后会自动复制路径。把它粘贴给你的 AI 智能体，它就能看到你录制的内容。",
+      "share": "想发链接给别人？选择云端，或稍后再上传这段录制。",
+      "knowMore": "了解更多",
+      "close": "关闭"
     },
     "whatToRecord": "录制什么",
     "hoverWindow": "将鼠标悬停在窗口上进行选择…",
