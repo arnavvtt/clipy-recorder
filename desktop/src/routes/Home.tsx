@@ -786,9 +786,10 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
   // auto-open effect reads it — a `const` below that effect would be in the
   // temporal dead zone when its dependency array is evaluated.
   // Permission setup comes first: an upgrade prompt over an app that cannot
-  // capture yet helps nobody.
+  // capture yet helps nobody. Recording on this computer is free on every
+  // plan, so the gate only ever covers cloud recordings.
   const gated =
-    state.phase === "idle" && captureSetupComplete && !!gate?.gate;
+    state.phase === "idle" && captureSetupComplete && !!gate?.gate && recordingMode !== "local";
   const [webcamOn, setWebcamOn] = useState(false);
   const [webcamLayout, setWebcamLayoutState] = useState<WebcamLayoutDto>("bubble");
   const [webcamShape, setWebcamShape] = useState<WebcamShapeDto>(DEFAULT_WEBCAM_SHAPE);
@@ -3265,6 +3266,10 @@ export default function Home({ user, onCloud, initialLocal = false }: Props) {
             fallbackMessage={gateMessage}
             onUpgrade={() => void handleUpgrade("gate")}
             onRecheck={() => void recheckGate()}
+            onRecordLocally={() => {
+              setRecordingMode("local");
+              activeRecordingModeRef.current = "local";
+            }}
             rechecking={gateRechecking}
             stillGated={gateStillOn}
           />

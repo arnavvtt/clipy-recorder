@@ -1834,7 +1834,7 @@ async fn deliver(
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn notify(app: &AppHandle, body: &str) {
+pub(crate) fn notify(app: &AppHandle, body: &str) {
     use tauri_plugin_notification::NotificationExt;
     let _ = app
         .notification()
@@ -1842,6 +1842,18 @@ fn notify(app: &AppHandle, body: &str) {
         .title(crate::i18n::t("notifications.talkTitle"))
         .body(body)
         .show();
+}
+
+/// Whether a new take may start: this week's free words (official app), then
+/// the checks every Local take runs.
+async fn take_allowed(app: &AppHandle) -> anyhow::Result<()> {
+    crate::local::preflight_new_recording(app).await
+}
+
+/// What a take that did not start says. Used-up free words are not a
+/// failure, so they are said as they are.
+fn start_failure(key: &str, err: &anyhow::Error) -> String {
+    crate::i18n::t_with(key, &[("reason", crate::api_error::user_message(err))])
 }
 
 /// Says the take stops by itself in `TAKE_WARNING`, so it never ends
@@ -2895,10 +2907,7 @@ mod mac {
                         TalkKind::Show => "notifications.talkStartFailed",
                         TalkKind::Dictate => "notifications.dictateStartFailed",
                     };
-                    notify(
-                        &app,
-                        &crate::i18n::t_with(key, &[("reason", crate::api_error::user_message(&err))]),
-                    );
+                    notify(&app, &start_failure(key, &err));
                 }
             }
         });
@@ -2942,7 +2951,7 @@ mod mac {
         if !crate::local::recordings_transcribed_elsewhere(app) {
             prewarm_model(app);
         }
-        crate::local::preflight_new_recording(app).await?;
+        take_allowed(app).await?;
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let mut audio = settings.audio;
         // Your voice is the point; the computer's own audio would only
@@ -2996,7 +3005,7 @@ mod mac {
         prewarm_model(app);
         let check_app = app.clone();
         let checks = tauri::async_runtime::spawn(async move {
-            crate::local::preflight_new_recording(&check_app).await
+            take_allowed(&check_app).await
         });
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let device = settings.audio.mic_device_id;
@@ -3940,10 +3949,7 @@ mod win {
                         TalkKind::Show => "notifications.talkStartFailed",
                         TalkKind::Dictate => "notifications.dictateStartFailed",
                     };
-                    notify(
-                        &app,
-                        &crate::i18n::t_with(key, &[("reason", crate::api_error::user_message(&err))]),
-                    );
+                    notify(&app, &start_failure(key, &err));
                 }
             }
         });
@@ -3956,7 +3962,7 @@ mod win {
         if !crate::local::recordings_transcribed_elsewhere(app) {
             prewarm_model(app);
         }
-        crate::local::preflight_new_recording(app).await?;
+        take_allowed(app).await?;
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let mut audio = settings.audio;
         audio.include_mic = true;
@@ -4030,7 +4036,7 @@ mod win {
         }
         let check_app = app.clone();
         let checks = tauri::async_runtime::spawn(async move {
-            crate::local::preflight_new_recording(&check_app).await
+            take_allowed(&check_app).await
         });
         let settings = crate::commands::get_recording_settings(app.clone()).unwrap_or_default();
         let device = settings.audio.mic_device_id;

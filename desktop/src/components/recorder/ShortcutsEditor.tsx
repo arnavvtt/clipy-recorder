@@ -14,6 +14,7 @@ import {
   type TalkSettingsDto,
 } from "../../lib/bridge";
 import { formatHotkey, hotkeyKeycaps as keycaps, isImeComposing, shortcutCaptureAction } from "../../lib/hotkey";
+import { TalkAllowanceRow } from "../UpgradePrompt";
 import { Icon, Switch } from "./ui";
 
 /** Rows in order; label and hint are `desktop.shortcuts.rows.<action>`. */
@@ -66,6 +67,7 @@ export function ShortcutsEditor({
   onStopHotkeyChange,
   onChange,
   clipboardHistoryEnabled,
+  onUpgrade,
 }: {
   stopHotkey: string;
   onStopHotkeyChange: (hotkey: string) => Promise<void>;
@@ -76,6 +78,7 @@ export function ShortcutsEditor({
    * loading.
    */
   clipboardHistoryEnabled: boolean | null;
+  onUpgrade: () => void;
 }) {
   const t = useTranslations("desktop.shortcuts");
   const tTalk = useTranslations("desktop.settings.talk");
@@ -377,6 +380,7 @@ export function ShortcutsEditor({
           {talk.platform !== "mac" ? t("talk.howToWindows") : t("talk.howTo")}
         </p>
       )}
+      {talk?.supported && <TalkAllowanceRow onUpgrade={onUpgrade} />}
       {/* Only when they apply: macOS's own use of Fn, and its dictation
           shortcut on a double Control press. */}
       {talk?.supported &&
