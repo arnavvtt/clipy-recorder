@@ -168,6 +168,7 @@ fn open_window<R: Runtime>(app: &AppHandle<R>, id: &str, automatic: bool) -> Res
     .title(crate::i18n::t("windowTitles.localRecording"))
     .inner_size(1200.0, 780.0)
     .min_inner_size(900.0, 600.0)
+    .accept_first_mouse(true)
     .center()
     .build()
     .context("open viewer window")?;

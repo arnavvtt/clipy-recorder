@@ -84,7 +84,7 @@ export default function LocalModePanel({ signedIn, listAll = false, onRetentionD
   const [exporting, setExporting] = useState<{ id: string; kind: LocalExportKind } | null>(null);
   const [exported, setExported] = useState<{ id: string; kind: LocalExportKind; name: string } | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<{ id: string; draft: string } | null>(null);
+  const [renaming, setRenaming] = useState<{ id: string; from: string; draft: string } | null>(null);
   const [savingRename, setSavingRename] = useState(false);
   const [filter, setFilter] = useState<Filter>("all");
   const [sort, setSort] = useState<Sort>("newest");
@@ -223,10 +223,14 @@ export default function LocalModePanel({ signedIn, listAll = false, onRetentionD
   const startRename = (row: LocalRecording) => {
     setActionError(null);
     setConfirmingId(null);
-    setRenaming({ id: row.id, draft: row.title ?? "" });
+    setRenaming({ id: row.id, from: row.title ?? "", draft: row.title ?? "" });
   };
   const saveRename = async () => {
     if (!renaming || savingRename) return;
+    if (renaming.draft.trim() === renaming.from) {
+      endRename(renaming.id);
+      return;
+    }
     setSavingRename(true);
     setActionError(null);
     try {
@@ -283,7 +287,7 @@ export default function LocalModePanel({ signedIn, listAll = false, onRetentionD
               disabled={savingRename}
               aria-label={t("renameLabel")}
               placeholder={t("renamePlaceholder")}
-              onChange={(e) => setRenaming({ id: row.id, draft: limitLocalTitle(e.target.value) })}
+              onChange={(e) => setRenaming({ ...renaming, draft: limitLocalTitle(e.target.value) })}
               onKeyDown={(e) => {
                 if (e.key === "Escape") {
                   e.preventDefault();

@@ -514,6 +514,7 @@ pub fn run() {
             clipboard_history::edit_clipboard_entry,
             clipboard_history::delete_clipboard_entry,
             clipboard_history::clear_clipboard_history,
+            clipboard_history::open_clipboard_history,
             clipboard_history::hide_clipboard_history,
             clipboard_history::get_clipboard_history_enabled,
             talk::get_talk_settings,
@@ -660,6 +661,7 @@ pub fn run() {
             local::delete_local_recording,
             local::set_local_recording_kept,
             local::rename_local_recording,
+            local::get_local_retention_days,
             local::set_local_retention_days,
             local::settings::get_local_settings,
             local::settings::save_local_settings,
@@ -1174,8 +1176,25 @@ fn set_recording_controls_visible(app: &tauri::AppHandle, visible: bool) -> anyh
     capture_visibility::apply_affinity(&window, capture_visibility::Surface::Controls);
     crate::cursor_track::set_ignore_cursor_events(&window, false)?;
     window.set_always_on_top(true)?;
-    window.show()?;
+    // The recording ticker calls this about four times a second, and showing
+    // a window on macOS also makes it the key window. Repeating it took focus
+    // from whatever Clipy window the user was in, so clicks there were lost.
+    if window.is_visible()? {
+        return Ok(());
+    }
+    show_without_taking_focus(&window)?;
     Ok(())
+}
+
+/// Puts a window on screen and leaves the keyboard where it is. The window
+/// can still take focus afterwards, when the user clicks it.
+pub(crate) fn show_without_taking_focus(window: &tauri::WebviewWindow) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    window.set_focusable(false)?;
+    let shown = window.show();
+    #[cfg(target_os = "macos")]
+    window.set_focusable(true)?;
+    shown
 }
 
 #[cfg(test)]

@@ -29,7 +29,8 @@
       "localReady": "Listo",
       "signedInAs": "Sesión iniciada como {email}",
       "signOut": "Cerrar sesión",
-      "doTask": "Hacer una tarea (beta)…"
+      "doTask": "Hacer una tarea (beta)…",
+      "clipboardHistory": "Historial del portapapeles…"
     },
     "appMenu": {
       "checkForUpdates": "Buscar actualizaciones…",
@@ -314,7 +315,9 @@
       "video": "Video y audio",
       "preferences": "Preferencias",
       "shortcuts": "Atajos",
-      "advanced": "Avanzado"
+      "advanced": "Avanzado",
+      "show": "Mostrar y contar",
+      "clipboard": "Portapapeles"
     },
     "clipboardSubtitle": {
       "off": "Pega cualquier cosa que copiaste antes. Se queda en esta {device}.",
@@ -468,6 +471,71 @@
         "mac": "Una grabación de una sola ventana nunca los muestra. Graba la pantalla o un área.",
         "other": "Las grabaciones hechas con estas opciones indican que las ventanas de Clipy están en la imagen."
       }
+    },
+    "clipboardTab": {
+      "title": "Copia ahora y pégalo cuando quieras",
+      "body": "Clipy recuerda el texto y las imágenes que copias. Abre la lista desde cualquier app y elige un elemento para pegarlo.",
+      "open": "Abrir historial del portapapeles",
+      "shortcut": "Atajo",
+      "shortcutHint": "Abre tu historial del portapapeles en cualquier app.",
+      "change": "Cambiar",
+      "set": "Asignar un atajo",
+      "sample": {
+        "text": "Gracias por la llamada de hoy. Esto es lo que acordamos."
+      },
+      "tricks": {
+        "title": "Conviene saberlo",
+        "search": {
+          "title": "Escribe para buscar",
+          "body": "Abre la lista y empieza a escribir para encontrar algo que copiaste hace días."
+        },
+        "star": {
+          "title": "Marca con una estrella lo que reutilizas",
+          "body": "Los favoritos se quedan arriba y nunca se borran solos."
+        },
+        "images": {
+          "title": "También imágenes y dictados",
+          "body": "Las capturas, las imágenes copiadas y las palabras que dictas están en la lista."
+        },
+        "private": {
+          "title": "Se queda contigo",
+          "body": "Tu historial se guarda solo en esta {device}. Las contraseñas copiadas desde un gestor de contraseñas quedan fuera."
+        }
+      }
+    },
+    "showTab": {
+      "intro": "Algunas cosas son más fáciles de mostrar que de escribir. Mantén pulsada una tecla, habla y señala en la pantalla. Tu agente de IA recibe tus palabras y una grabación de lo que mostraste.",
+      "lesson": "Cómo funciona Mostrar",
+      "step": "Paso {number}: {title}",
+      "pause": "Pausar",
+      "play": "Reproducir",
+      "sayings": {
+        "title": "Qué decir mientras muestras",
+        "design": {
+          "who": "Para cambiar un diseño",
+          "words": "“Haz que este botón se vea como aquel.”"
+        },
+        "bug": {
+          "who": "Para informar de un problema",
+          "words": "“Cuando hago clic aquí, el total pasa a cero. Averigua por qué.”"
+        },
+        "support": {
+          "who": "Para responder a un cliente",
+          "words": "“Se quedó atascado en esta pantalla. Escribe una respuesta que le explique los pasos.”"
+        },
+        "report": {
+          "who": "Para entender un informe",
+          "words": "“Este número bajó la semana pasada. ¿Qué cambió?”"
+        }
+      },
+      "keys": "Tus teclas",
+      "noKey": "Sin asignar",
+      "showHint": "Tus palabras y una grabación de la pantalla, para un agente de IA.",
+      "dictateHint": "Solo tus palabras, escritas donde está el cursor.",
+      "changeKeys": "¿Prefieres otras teclas?",
+      "changeKeysHint": "Elige una tecla que sea cómoda de mantener pulsada mientras hablas.",
+      "openShortcuts": "Abrir Atajos",
+      "unsupported": "Mostrar necesita una sesión X11. Elígela al iniciar sesión en tu computadora y vuelve a abrir Clipy."
     }
   },
   "ui": {
@@ -1520,6 +1588,13 @@
       "saving": "Guardando…",
       "savePdf": "Guardar como PDF…",
       "disclosure": "Envía la transcripción, los subtítulos de los momentos clave y las etiquetas de los elementos en los que hiciste clic a Clipy para escribir el documento. El video y las capturas de pantalla se quedan en este {device}, y el documento se guarda junto a la grabación."
+    },
+    "retention": {
+      "label": "Conservar grabaciones",
+      "confirm": "{count, plural, one {# grabación tiene} other {# grabaciones tienen}} más de {days} días y se moverán a la Papelera ahora. Las que tienen estrella se quedan.",
+      "confirmWindows": "{count, plural, one {# grabación tiene} other {# grabaciones tienen}} más de {days} días y se moverán a la Papelera de reciclaje ahora. Las que tienen estrella se quedan.",
+      "apply": "Cambiar",
+      "cancel": "Cancelar"
     }
   },
   "cloudUpload": {

@@ -127,8 +127,8 @@ validator is MIT. Read it at [arecformat.org](https://arecformat.org).
   that can read recordings and nothing else; it records nothing itself.
 - With the Clipy app, the transcript text, the names of what you clicked, a
   sample of your pointer and key activity and the size of the recorded area go
-  to Clipy to pick the key moments. On Windows the audio also goes to Clipy for
-  the transcript and is deleted once it is done.
+  to Clipy to pick the key moments and name the recording. On Windows the audio
+  also goes to Clipy for the transcript and is deleted once it is done.
 - With Clipy Local, nothing leaves your computer unless you add a model
   provider yourself.
 - The normal Clipy recording indicator is visible the whole time.

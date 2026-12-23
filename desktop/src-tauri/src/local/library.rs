@@ -44,8 +44,8 @@ pub struct LibraryRow {
     arec_path: Option<PathBuf>,
     video_path: Option<PathBuf>,
     duration_ms: u64,
-    /// The title an agent gave when it started the take. A person's own
-    /// takes have none; the page names them by date.
+    /// The title a person or an agent gave, or the one Clipy made from what
+    /// was said (`auto_title.rs`). The page names a take without one by date.
     title: Option<String>,
     /// The start of what was said, for the row and for search.
     preview: Option<String>,
@@ -306,6 +306,7 @@ pub fn open_window<R: Runtime>(app: &AppHandle<R>, id: Option<String>) -> Result
         ),
         None => None,
     };
+    super::auto_title::backfill(app);
     if let Some(window) = app.get_webview_window(LABEL) {
         window.show()?;
         window.unminimize().ok();
@@ -324,6 +325,7 @@ pub fn open_window<R: Runtime>(app: &AppHandle<R>, id: Option<String>) -> Result
         .inner_size(1240.0, 800.0)
         .min_inner_size(900.0, 600.0)
         .resizable(true)
+        .accept_first_mouse(true)
         .center();
     // Full-height layout like Settings: the page leaves room for the traffic
     // lights and makes its header a drag region.

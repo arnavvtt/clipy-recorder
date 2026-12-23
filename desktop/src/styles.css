@@ -7703,6 +7703,43 @@ a.cursor-target-zone {
   background: var(--clip-foot);
 }
 
+/* Settings → Clipboard and Show and Tell. The stage keeps its warm paper in
+   the night look too: the pictures on it are drawn for a light ground. */
+.settings-stage {
+  background:
+    radial-gradient(circle at 12% 0%, rgba(255, 77, 41, 0.16), transparent 50%),
+    radial-gradient(circle at 95% 100%, rgba(155, 30, 255, 0.13), transparent 52%),
+    linear-gradient(180deg, #fffaf6, #fff1e9);
+}
+.clip-tab-still[data-active="true"] {
+  background: #e63c1c;
+  color: #ffffff;
+}
+.clip-still-row {
+  animation: clip-still-in 420ms cubic-bezier(0.2, 0.9, 0.25, 1) both;
+}
+@keyframes clip-still-in {
+  from { opacity: 0; transform: translateY(-8px); }
+}
+.show-stage .tip-art {
+  height: 190px;
+  border-radius: 0;
+  box-shadow: none;
+}
+.show-stage .tip-stage {
+  transform: scale(1.4);
+}
+.show-step-fill {
+  animation: show-step-fill linear both;
+}
+@keyframes show-step-fill {
+  from { width: 0; }
+  to { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .clip-still-row { animation: none; }
+}
+
 /* First-launch update screen: a sliding bar while the download length is
    unknown (components/FirstLaunchUpdate.tsx). */
 @keyframes first-launch-update-slide {

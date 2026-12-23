@@ -1,12 +1,8 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { open } from "@tauri-apps/plugin-shell";
 import { useTranslations } from "use-intl";
 import {
-  getClipboardHistoryEnabled,
-  getClipboardKeyClash,
   getLoginItemStatus,
-  getRecorderShortcuts,
-  setClipboardHistoryEnabled,
   setLaunchAtLogin,
   setLocalRetentionDays,
   type AudioDeviceDto,
@@ -14,7 +10,6 @@ import {
   type CameraLookDto,
   type DesktopUser,
   type LoginItemStatus,
-  type RecorderShortcutDto,
   type VideoOptionsDto,
   type WebcamDeviceDto,
   type WebcamLayoutDto,
@@ -22,7 +17,6 @@ import {
   type WebcamSizeDto,
   type WindowCaptureModeDto,
 } from "../../lib/bridge";
-import { formatHotkey } from "../../lib/hotkey";
 import { showWhatsNewWindow } from "../../lib/whatsNew";
 import { deviceName, isLinux, isMacOS, isWindows, osName } from "../../lib/platform";
 import { LOCALES, LOCALE_INFO, useLanguageChoice, type LanguageChoice } from "../../lib/i18n";
@@ -33,14 +27,17 @@ import { LocalPreferences } from "../../edition-local/LocalPreferences";
 import { CameraLookRows } from "./CameraLookRows";
 import { CameraViewRows } from "./CameraViewRows";
 import { AdvancedTab } from "./AdvancedTab";
+import { ClipboardTab } from "./ClipboardTab";
 import { DoTab } from "./DoTab";
 import { ShortcutsEditor } from "./ShortcutsEditor";
+import { ShowTab } from "./ShowTab";
 import { TranscriptionTab } from "./TranscriptionTab";
 import { WindowCaptureChoice } from "./WindowCaptureChoice";
+import { useClipboardHistorySetting } from "./useClipboardHistorySetting";
 import { RecordingsLocationRow } from "../RecordingsLocation";
 import { Badge, Icon, InlineSelect, PrimaryButton, SectionTitle, SettingRow, Switch, tabKeyTarget, type IconName } from "./ui";
 
-export type SettingsTab = "enhance" | "video" | "transcription" | "preferences" | "do" | "shortcuts" | "advanced";
+export type SettingsTab = "enhance" | "video" | "transcription" | "show" | "clipboard" | "preferences" | "do" | "shortcuts" | "advanced";
 
 /**
  * Transcription has its own tab in the official app, Mac and Windows (the
@@ -54,6 +51,9 @@ export const SETTINGS_TABS: SettingsTab[] = [
   "enhance",
   "video",
   ...(HAS_TRANSCRIPTION_TAB ? (["transcription"] as const) : []),
+  // Clipy Local on Windows has no talk keys (`talk.rs`, supported_here).
+  ...(LOCAL_EDITION && isWindows ? [] : (["show"] as const)),
+  "clipboard",
   "preferences",
   "do",
   "shortcuts",
@@ -64,6 +64,8 @@ const TAB_ICONS: Record<SettingsTab, IconName> = {
   enhance: "sparkle",
   video: "video",
   transcription: "waveform",
+  show: "mic",
+  clipboard: "paste",
   preferences: "settings",
   do: "cursor",
   shortcuts: "keyboard",
@@ -177,8 +179,7 @@ export function SettingsSheet(p: SettingsSheetProps) {
   const [loginItem, setLoginItem] = useState<LoginItemStatus | null>(null);
   const [loginItemError, setLoginItemError] = useState<string | null>(null);
   const [saving, setSaving] = useState<string | null>(null);
-  const [clipboardHistory, setClipboardHistory] = useState<boolean | null>(null);
-  const [clipboardError, setClipboardError] = useState<string | null>(null);
+  const clipboard = useClipboardHistorySetting();
   // Rust owns the retention period: null until the first listing reports it.
   const [retentionDays, setRetentionDays] = useState<number | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
@@ -193,54 +194,6 @@ export function SettingsSheet(p: SettingsSheetProps) {
       .then(action)
       .catch((err: unknown) => setActionError(errorText(err)));
   };
-
-  // The subtitle names the key that actually opens the picker right now.
-  const [clipboardKey, setClipboardKey] = useState<RecorderShortcutDto | null>(null);
-  const [clipboardClash, setClipboardClash] = useState<string | null>(null);
-  const onShortcutsChange = useCallback((rows: RecorderShortcutDto[]) => {
-    setClipboardKey(rows.find((row) => row.action === "clipboard_history") ?? null);
-    getClipboardKeyClash().then(setClipboardClash).catch(() => setClipboardClash(null));
-  }, []);
-  const refreshClipboardKey = useCallback(() => {
-    getRecorderShortcuts().then(onShortcutsChange).catch(() => {});
-  }, [onShortcutsChange]);
-
-  useEffect(() => {
-    const refresh = () => {
-      getClipboardHistoryEnabled().then(setClipboardHistory).catch((err) => setClipboardError(String(err)));
-      refreshClipboardKey();
-    };
-    refresh();
-    // The popover and the Settings window can both be open: read again on
-    // focus so a change made in one shows in the other.
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
-  }, [refreshClipboardKey]);
-
-  const toggleClipboardHistory = async (enabled: boolean) => {
-    setSaving("clipboard");
-    setClipboardError(null);
-    try {
-      await setClipboardHistoryEnabled(enabled);
-      setClipboardHistory(enabled);
-    } catch (err) {
-      setClipboardError(String(err));
-      // A partial failure (off, but the file could not be deleted) still
-      // changed the state, so show what it is now.
-      getClipboardHistoryEnabled().then(setClipboardHistory).catch(() => {});
-    } finally {
-      setSaving(null);
-      refreshClipboardKey();
-    }
-  };
-
-  const clipboardSubtitle = !clipboardHistory
-    ? t("clipboardSubtitle.off", { device: deviceName })
-    : clipboardKey?.registered
-      ? t("clipboardSubtitle.registered", { hotkey: formatHotkey(clipboardKey.hotkey), device: deviceName })
-      : clipboardKey?.hotkey
-        ? t("clipboardSubtitle.unavailable", { hotkey: formatHotkey(clipboardKey.hotkey) })
-        : t("clipboardSubtitle.noKey");
 
   useEffect(() => {
     if (isWindows) return;
@@ -473,6 +426,18 @@ export function SettingsSheet(p: SettingsSheetProps) {
           </div>
         )}
 
+        {tab === "show" && (
+          <div key="show" className="clipy-fade-in pb-4">
+            <ShowTab onShortcuts={() => setTab("shortcuts")} />
+          </div>
+        )}
+
+        {tab === "clipboard" && (
+          <div key="clipboard" className="clipy-fade-in pb-4">
+            <ClipboardTab setting={clipboard} onShortcuts={() => setTab("shortcuts")} />
+          </div>
+        )}
+
         {tab === "do" && (
           <div key="do" className="clipy-fade-in pb-4">
             <DoTab onShortcuts={() => setTab("shortcuts")} />
@@ -485,8 +450,8 @@ export function SettingsSheet(p: SettingsSheetProps) {
             <ShortcutsEditor
               stopHotkey={p.hotkey}
               onStopHotkeyChange={p.onHotkeyChange}
-              onChange={onShortcutsChange}
-              clipboardHistoryEnabled={clipboardHistory}
+              onChange={clipboard.onShortcutsChange}
+              clipboardHistoryEnabled={clipboard.enabled}
             />
           </div>
         )}
@@ -613,28 +578,6 @@ export function SettingsSheet(p: SettingsSheetProps) {
                 />
               }
             />
-
-            <SectionTitle>{t("sections.clipboard")}</SectionTitle>
-            <SettingRow
-              title={t("clipboardHistory")}
-              subtitle={clipboardSubtitle}
-              trailing={
-                <Switch
-                  checked={clipboardHistory ?? false}
-                  disabled={clipboardHistory === null}
-                  busy={saving === "clipboard"}
-                  onChange={(v) => void toggleClipboardHistory(v)}
-                  label={t("clipboardHistory")}
-                />
-              }
-            />
-            {clipboardHistory && clipboardKey?.hotkey && clipboardClash && (
-              <p className="px-5 pt-2 text-[12px] leading-snug text-flash-600">
-                {t("clipboardClash", { app: clipboardClash, hotkey: formatHotkey(clipboardKey.hotkey) })}
-              </p>
-            )}
-            {clipboardError && <p role="alert" className="px-5 pt-2 text-[12px] text-flash-600">{clipboardError}</p>}
-
 
             <SectionTitle>{t("sections.recordingsOnDevice", { device: deviceName })}</SectionTitle>
             <div className="flex gap-3 px-5 pb-2">

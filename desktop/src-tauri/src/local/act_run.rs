@@ -88,6 +88,7 @@ fn add<R: Runtime>(app: &AppHandle<R>, dir: &Path, id: &str, run: &Run) -> Resul
         &AgentDetails {
             title: Some(run.title.clone()),
             description: Some(run.summary.clone()),
+            ..Default::default()
         },
     )?;
     let video = dir.join("recording.mp4");

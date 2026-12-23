@@ -29,7 +29,8 @@
       "localReady": "Ready",
       "signedInAs": "Signed in as {email}",
       "signOut": "Sign Out",
-      "doTask": "Do a Task (Beta)…"
+      "doTask": "Do a Task (Beta)…",
+      "clipboardHistory": "Clipboard History…"
     },
     "appMenu": {
       "checkForUpdates": "Check for Updates…",
@@ -432,7 +433,9 @@
       "preferences": "Preferences",
       "shortcuts": "Shortcuts",
       "advanced": "Advanced",
-      "do": "Do"
+      "do": "Do",
+      "show": "Show and Tell",
+      "clipboard": "Clipboard"
     },
     "transcriptionTab": {
       "modelTitle": "Models on this {device}",
@@ -945,6 +948,71 @@
         "subtitle": "Adds a video of the part of the screen it worked in to Local recordings, with every step.",
         "how": "While a task runs, Clipy records your main display on this computer, then keeps only that part and deletes the rest. If no window is open at the start, it keeps the whole screen and says so. This needs ffmpeg on this computer; without it you get the list of steps. The steps and pictures of the window also stay in .config/clipy/runs in your home folder."
       }
+    },
+    "clipboardTab": {
+      "title": "Copy now, paste it any time",
+      "body": "Clipy remembers the text and images you copy. Open the list from any app and pick one to paste it.",
+      "open": "Open clipboard history",
+      "shortcut": "Shortcut",
+      "shortcutHint": "Opens your clipboard history in any app.",
+      "change": "Change",
+      "set": "Set a shortcut",
+      "sample": {
+        "text": "Thanks for the call today. Here is what we agreed."
+      },
+      "tricks": {
+        "title": "Good to know",
+        "search": {
+          "title": "Type to search",
+          "body": "Open the list and start typing to find something you copied days ago."
+        },
+        "star": {
+          "title": "Star the ones you reuse",
+          "body": "Favorites stay at the top and never clear by themselves."
+        },
+        "images": {
+          "title": "Images and dictation too",
+          "body": "Screenshots, copied images and the words you dictate are all in the list."
+        },
+        "private": {
+          "title": "Stays with you",
+          "body": "Your history is kept on this {device} only. Passwords copied from a password manager are left out."
+        }
+      }
+    },
+    "showTab": {
+      "intro": "Some things are easier to show than to type. Hold a key, talk and point at your screen. Your AI agent gets your words and a recording of what you showed.",
+      "lesson": "How Show works",
+      "step": "Step {number}: {title}",
+      "pause": "Pause",
+      "play": "Play",
+      "sayings": {
+        "title": "Things to say while you show",
+        "design": {
+          "who": "Changing a design",
+          "words": "“Make this button look like that one over there.”"
+        },
+        "bug": {
+          "who": "Reporting a problem",
+          "words": "“When I click here the total goes to zero. Find out why.”"
+        },
+        "support": {
+          "who": "Answering a customer",
+          "words": "“They are stuck on this screen. Write a reply that walks them through it.”"
+        },
+        "report": {
+          "who": "Making sense of a report",
+          "words": "“This number dropped last week. What changed?”"
+        }
+      },
+      "keys": "Your keys",
+      "noKey": "Not set",
+      "showHint": "Your words and a recording of your screen, for an AI agent.",
+      "dictateHint": "Your words only, typed where your cursor is.",
+      "changeKeys": "Want different keys?",
+      "changeKeysHint": "Pick any key that is easy to hold while you talk.",
+      "openShortcuts": "Open Shortcuts",
+      "unsupported": "Show needs an X11 session. Choose one when you log in to your computer, then open Clipy again."
     }
   },
   "ui": {
@@ -1737,6 +1805,13 @@
       "open": "Open your cloud library",
       "body": "Recordings you uploaded, on clipy.online",
       "failed": "Could not open the browser. Go to clipy.online/videos."
+    },
+    "retention": {
+      "label": "Keep recordings for",
+      "confirm": "{count, plural, one {# recording is} other {# recordings are}} older than {days} days and will move to the Trash now. Starred recordings stay.",
+      "confirmWindows": "{count, plural, one {# recording is} other {# recordings are}} older than {days} days and will move to the Recycle Bin now. Starred recordings stay.",
+      "apply": "Change",
+      "cancel": "Cancel"
     }
   },
   "whatsNew": {

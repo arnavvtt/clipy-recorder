@@ -691,6 +691,10 @@ export function listLocalRecordings(): Promise<LocalRecordingListingDto> {
   return invoke<LocalRecordingListingDto>("list_local_recordings");
 }
 
+export function getLocalRetentionDays(): Promise<number> {
+  return invoke<number>("get_local_retention_days");
+}
+
 /** Saves the retention period (7, 14 or 30 days, or 0 for never). A shorter
  * period moves older unkept recordings to the Trash at the next listing. */
 export function setLocalRetentionDays(days: number): Promise<void> {
@@ -3159,6 +3163,11 @@ export function setTipsEnabled(enabled: boolean): Promise<TipsSettingsDto> {
 
 export function resetTips(): Promise<TipsSettingsDto> {
   return invoke<TipsSettingsDto>("reset_tips");
+}
+
+/** Opens the clipboard history picker (leaves it open if it already is). */
+export function openClipboardHistory(): Promise<void> {
+  return invoke<void>("open_clipboard_history");
 }
 
 export function previewTip(id: string): Promise<void> {

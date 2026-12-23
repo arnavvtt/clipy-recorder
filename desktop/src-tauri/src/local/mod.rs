@@ -30,6 +30,7 @@ pub mod settings;
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 mod own_key;
 pub mod viewer;
+mod auto_title;
 /// Saving a recording out of its folder: the video, or the whole take as a ZIP.
 mod export;
 /// Generate: documents written from a local recording, and their Word export.
@@ -54,9 +55,9 @@ const TRANSCRIBING_MESSAGE: &str = "Transcribing on this Mac in the background";
 const TRANSCRIBING_MESSAGE: &str = "Waiting for the recording to finish, then transcribing through Clipy";
 /// The AREC's statement of what leaves the machine.
 #[cfg(target_os = "macos")]
-const EVIDENCE_BOUNDARY: &str = "Video, audio and screenshots stay on this Mac. Only the transcript, sampled interactions and capture geometry are eligible to be sent to Clipy for moment selection through OpenRouter.";
+const EVIDENCE_BOUNDARY: &str = "Video, audio and screenshots stay on this Mac. Only the transcript, sampled interactions and capture geometry are eligible to be sent to Clipy for moment selection and a title through OpenRouter.";
 #[cfg(target_os = "windows")]
-const EVIDENCE_BOUNDARY: &str = "Video and screenshots stay on this PC. A compressed copy of the audio is sent to Clipy for transcription. Clipy attempts to delete that copy after processing; interrupted uploads or failed deletions can leave it in object storage temporarily. The transcript, sampled interactions and capture geometry are eligible to be sent to Clipy for moment selection through OpenRouter.";
+const EVIDENCE_BOUNDARY: &str = "Video and screenshots stay on this PC. A compressed copy of the audio is sent to Clipy for transcription. Clipy attempts to delete that copy after processing; interrupted uploads or failed deletions can leave it in object storage temporarily. The transcript, sampled interactions and capture geometry are eligible to be sent to Clipy for moment selection and a title through OpenRouter.";
 
 use anyhow::{anyhow, bail, Context, Result};
 use clipy_local_edition::disclosure::BOUNDARY_INTRO;
@@ -1048,6 +1049,9 @@ pub fn start<R: Runtime>(app: &AppHandle<R>, dir: PathBuf, new_take: bool) -> Re
             let state = thread_app.state::<LocalState>();
             *state.cancel.lock() = None;
             state.busy.store(false, Ordering::SeqCst);
+            if !cancel.load(Ordering::SeqCst) {
+                auto_title::after_take(&thread_app, &dir);
+            }
         });
     if let Err(error) = result {
         // The session was installed above and the closure that would tear it
@@ -1205,6 +1209,9 @@ pub(crate) struct AgentDetails {
     pub title: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    /// A person set or cleared the title, so Clipy never names the take.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub named_by_person: bool,
 }
 
 pub(crate) fn save_agent_details(dir: &Path, details: &AgentDetails) -> Result<()> {
@@ -3439,6 +3446,14 @@ pub async fn list_local_recordings(app: AppHandle) -> Result<LocalListing, Strin
         .map_err(|e| e.to_string())
 }
 
+/// How long unkept recordings stay, in days; 0 means they never expire.
+#[tauri::command]
+pub fn get_local_retention_days(app: AppHandle) -> Result<u32, String> {
+    retention_path(&app)
+        .map(|path| read_retention_days(&path))
+        .map_err(|e| e.to_string())
+}
+
 /// Saves how long unkept recordings stay. The next listing applies it, so a
 /// shorter period moves recordings already older than it to the Trash.
 #[tauri::command]
@@ -3513,9 +3528,20 @@ pub(crate) fn rename_in_dir(dir: &Path, processing: bool, title: &str) -> Result
     if processing {
         bail!("Wait for this local recording to finish processing");
     }
+    let _guard = TITLE_LOCK.lock();
+    store_title(dir, title, true)
+}
+
+/// One title change at a time: a rename must not land between Clipy's check
+/// that a take is unnamed and its write.
+static TITLE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// Writes the title and the AREC's heading. Callers hold `TITLE_LOCK`.
+fn store_title(dir: &Path, title: &str, by_person: bool) -> Result<Option<String>> {
     let normalized = normalize_title(title).map(clamp_title);
     let mut details = read_agent_details(dir);
     details.title = normalized.clone();
+    details.named_by_person = by_person;
     save_agent_details(dir, &details)?;
     let arec_path = dir.join("recording.arec");
     if let Ok(doc) = std::fs::read_to_string(&arec_path) {
@@ -3537,6 +3563,12 @@ struct RenamedEvent<'a> {
     title: Option<&'a str>,
 }
 
+fn emit_renamed<R: Runtime>(app: &AppHandle<R>, id: &str, title: Option<&str>) {
+    if let Err(err) = app.emit("local-recording-renamed", RenamedEvent { id, title }) {
+        tracing::warn!("local rename emit failed: {err:#}");
+    }
+}
+
 #[tauri::command]
 pub fn rename_local_recording(
     app: AppHandle,
@@ -3546,15 +3578,7 @@ pub fn rename_local_recording(
     let dir = directory(&app, &id).map_err(|e| e.to_string())?;
     let processing = is_recording_processing(&app, &dir);
     let next = rename_in_dir(&dir, processing, &title).map_err(|e| format!("{e:#}"))?;
-    if let Err(err) = app.emit(
-        "local-recording-renamed",
-        RenamedEvent {
-            id: &id,
-            title: next.as_deref(),
-        },
-    ) {
-        tracing::warn!("local rename emit failed: {err:#}");
-    }
+    emit_renamed(&app, &id, next.as_deref());
     Ok(next)
 }
 
@@ -4369,6 +4393,7 @@ mod tests {
             &AgentDetails {
                 title: Some("Checkout\nfix  check".into()),
                 description: Some("Pay button after the fix".into()),
+                ..AgentDetails::default()
             },
         )
         .unwrap();
@@ -4456,6 +4481,7 @@ mod tests {
             &AgentDetails {
                 title: None,
                 description: Some("Existing description".into()),
+                ..AgentDetails::default()
             },
         )
         .unwrap();
@@ -4502,6 +4528,7 @@ mod tests {
             &AgentDetails {
                 title: Some("Old title".into()),
                 description: Some("Keep description".into()),
+                ..AgentDetails::default()
             },
         )
         .unwrap();
@@ -4557,6 +4584,7 @@ mod tests {
             &AgentDetails {
                 title: Some("Original".into()),
                 description: None,
+                ..AgentDetails::default()
             },
         )
         .unwrap();

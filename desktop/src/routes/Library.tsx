@@ -7,11 +7,14 @@ import { useFormatter, useTranslations } from "use-intl";
 import { ClipyMark } from "../components/ClipyWordmark";
 import { LocalGenerate } from "../components/LocalGenerate";
 import { UploadToClipy } from "../components/UploadToClipy";
+import { RecordingTitle } from "../components/library/RecordingTitle";
+import { RetentionControl } from "../components/library/RetentionControl";
 import { Icon, type IconName } from "../components/recorder/ui";
 import {
   exportLocalRecordingZip,
   listLocalLibrary,
   onLocalLibrarySelect,
+  onLocalRecordingRenamed,
   readLocalRecording,
   revealLocalRecordingFile,
   saveLocalRecordingVideo,
@@ -32,8 +35,8 @@ import { useRecordingVideoSrc } from "../lib/recordingVideo";
  * or PC, the desktop counterpart of the Chrome extension's Local library.
  * The list on the left, the selected recording on the right: player, key
  * moments, transcript, and the ways to get it out (Copy AREC path for an
- * agent, Save video… and Export as ZIP… for a person). Read-only otherwise;
- * nothing here uploads anything.
+ * agent, Save video… and Export as ZIP… for a person), and to rename, keep
+ * or delete it. Nothing here uploads anything.
  */
 
 const POLL_MS = 2500;
@@ -185,7 +188,15 @@ function useSelectedId(onExternal: () => void): [string | null, (id: string) => 
   return [id, setId];
 }
 
-export function useRows(): { rows: LocalLibraryRowDto[] | null; error: string | null; refresh: () => void } {
+type RowPatch = Partial<Pick<LocalLibraryRowDto, "title" | "kept">>;
+
+export function useRows(): {
+  rows: LocalLibraryRowDto[] | null;
+  error: string | null;
+  refresh: () => void;
+  /** Shows a change at once; the next listing confirms it. */
+  patch: (id: string, change: RowPatch) => void;
+} {
   const [rows, setRows] = useState<LocalLibraryRowDto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const seq = useRef(0);
@@ -219,13 +230,32 @@ export function useRows(): { rows: LocalLibraryRowDto[] | null; error: string | 
       window.removeEventListener("focus", refresh);
     };
   }, [refresh]);
-  return { rows, error, refresh };
+  const patch = useCallback((id: string, change: RowPatch) => {
+    // Drop a listing still in flight: it may have been read before the change.
+    seq.current += 1;
+    scanning.current = false;
+    setRows((prev) => prev?.map((row) => (row.id === id ? { ...row, ...change } : row)) ?? prev);
+  }, []);
+  // A title Clipy wrote after processing, or a rename in another window.
+  useEffect(() => {
+    let active = true;
+    let off: (() => void) | undefined;
+    void onLocalRecordingRenamed(({ id, title }) => patch(id, { title })).then((fn) => {
+      if (active) off = fn;
+      else fn();
+    });
+    return () => {
+      active = false;
+      off?.();
+    };
+  }, [patch]);
+  return { rows, error, refresh, patch };
 }
 
 export default function Library() {
   const t = useTranslations("desktop.library");
   const format = useFormatter();
-  const { rows, error, refresh } = useRows();
+  const { rows, error, refresh, patch } = useRows();
   const [query, setQuery] = useState("");
   const [selectedId, setSelectedId] = useSelectedId(() => setQuery(""));
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -246,6 +276,18 @@ export default function Library() {
     [rows, query, search.hits, format, t],
   );
   const selected = visible.find((row) => row.id === selectedId) ?? visible[0] ?? null;
+  // Stay on the recording that is open: without this, a take that finishes
+  // while the window is up becomes the first row and replaces it.
+  const firstId = query ? null : (visible[0]?.id ?? null);
+  const gone = rows !== null && selectedId !== null && !rows.some((row) => row.id === selectedId);
+  const seen = useRef<string | null>(null);
+  useEffect(() => {
+    if (selectedId && !gone) seen.current = selectedId;
+    // One asked for before the list has it is waited for; one that was here
+    // and went (deleted, expired) gives way to the first.
+    const left = gone && seen.current === selectedId;
+    if ((selectedId === null || left) && firstId) setSelectedId(firstId);
+  }, [selectedId, gone, firstId, setSelectedId]);
   const total = (rows ?? []).reduce((sum, row) => sum + row.bytes, 0);
 
   // ↑ ↓ walk the list, ⌘F / Ctrl+F searches, Esc clears the search.
@@ -321,6 +363,8 @@ export default function Library() {
         <div className="grid min-h-0 flex-1 grid-cols-[340px_minmax(0,1fr)]">
           <RecordingList
             rows={visible}
+            all={rows}
+            onChanged={refresh}
             query={query}
             searching={search.pending}
             selectedId={selected?.id ?? null}
@@ -329,7 +373,7 @@ export default function Library() {
           />
           <section className="min-w-0 overflow-y-auto">
             {selected ? (
-              <RecordingDetail key={selected.id} row={selected} onChanged={refresh} />
+              <RecordingDetail key={selected.id} row={selected} onChanged={refresh} onPatch={(change) => patch(selected.id, change)} />
             ) : search.pending ? null : (
               <p className="mt-24 text-center text-[14px] text-ink-secondary">{t("noMatch", { query })}</p>
             )}
@@ -364,6 +408,8 @@ export function dayLabel(t: ReturnType<typeof useTranslations<"desktop.library">
 
 function RecordingList({
   rows,
+  all,
+  onChanged,
   query,
   searching,
   selectedId,
@@ -371,6 +417,9 @@ function RecordingList({
   format,
 }: {
   rows: LocalLibraryRowDto[];
+  /** Every recording, whatever the search shows. */
+  all: LocalLibraryRowDto[];
+  onChanged: () => void;
   query: string;
   /** The whole-library search has not answered yet: no "no match" until it has. */
   searching: boolean;
@@ -416,6 +465,7 @@ function RecordingList({
           </div>
         ))}
       </div>
+      <RetentionControl rows={all} onChanged={onChanged} />
       {!LOCAL_EDITION && <CloudLibraryLink />}
     </aside>
   );
@@ -577,7 +627,15 @@ function useRecording(row: LocalLibraryRowDto): { recording: LocalRecordingDto |
 type Busy = null | "video" | "zip";
 type Toast = { name: string; path: string } | { error: string };
 
-function RecordingDetail({ row, onChanged }: { row: LocalLibraryRowDto; onChanged: () => void }) {
+function RecordingDetail({
+  row,
+  onChanged,
+  onPatch,
+}: {
+  row: LocalLibraryRowDto;
+  onChanged: () => void;
+  onPatch: (change: RowPatch) => void;
+}) {
   const t = useTranslations("desktop.library");
   const tLocal = useTranslations("desktop.local");
   const tc = useTranslations("desktop.cloudUpload");
@@ -610,7 +668,7 @@ function RecordingDetail({ row, onChanged }: { row: LocalLibraryRowDto; onChange
     if (position >= frame.timestampMs) activeMoment = index;
   });
 
-  const heading = row.title ?? t("untitled", { date: format.dateTime(new Date(row.updatedAtMs), { dateStyle: "medium", timeStyle: "short" }) });
+  const untitled = t("untitled", { date: format.dateTime(new Date(row.updatedAtMs), { dateStyle: "medium", timeStyle: "short" }) });
   const done = status === "ready" || status === "failed";
   const revealLabel = byPlatform({ mac: t("actions.showInFinder"), windows: t("actions.showInExplorer"), linux: t("actions.showInFolder") });
 
@@ -662,10 +720,10 @@ function RecordingDetail({ row, onChanged }: { row: LocalLibraryRowDto; onChange
   const act = async (command: string, args: Record<string, unknown>) => {
     try {
       await invoke(command, args);
-      onChanged();
     } catch (err) {
       setToast({ error: String(err) });
     }
+    onChanged();
   };
 
   const expiry = row.kept
@@ -681,8 +739,14 @@ function RecordingDetail({ row, onChanged }: { row: LocalLibraryRowDto; onChange
     <div className="mx-auto max-w-[1180px] px-7 pb-10 pt-6">
       {/* Title and facts */}
       <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="truncate text-[22px] font-semibold leading-tight tracking-[-0.01em]">{heading}</h2>
+        <div className="min-w-0 flex-1">
+          <RecordingTitle
+            id={row.id}
+            title={row.title}
+            fallback={untitled}
+            canRename={done}
+            onRenamed={(title) => onPatch({ title })}
+          />
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[12px] text-ink-secondary">
             <StatusPill status={status} />
             {row.durationMs > 0 && <Fact icon="video">{clock(row.durationMs)}</Fact>}
@@ -722,7 +786,10 @@ function RecordingDetail({ row, onChanged }: { row: LocalLibraryRowDto; onChange
             icon={row.kept ? "starFilled" : "star"}
             label={`${row.kept ? t("actions.stopKeeping") : t("actions.keep")}. ${t("actions.keepHint")}`}
             active={row.kept}
-            onClick={() => void act("set_local_recording_kept", { id: row.id, kept: !row.kept })}
+            onClick={() => {
+              onPatch({ kept: !row.kept });
+              void act("set_local_recording_kept", { id: row.id, kept: !row.kept });
+            }}
           />
           {done && (
             <IconButton icon="trash" label={t("actions.delete")} onClick={() => setConfirmDelete(true)} />

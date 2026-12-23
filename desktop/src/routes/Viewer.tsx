@@ -119,6 +119,7 @@ export default function Viewer() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [renaming, setRenaming] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
+  const renameFrom = useRef("");
   const [savingRename, setSavingRename] = useState(false);
   const [renameError, setRenameError] = useState<string | null>(null);
   // A meeting recording opens on its notes; the moments and the plain
@@ -439,7 +440,8 @@ export default function Viewer() {
   const startRename = () => {
     if (!recording) return;
     setRenameError(null);
-    setRenameDraft(recording.title ?? "");
+    renameFrom.current = recording.title ?? "";
+    setRenameDraft(renameFrom.current);
     setRenaming(true);
   };
 
@@ -450,6 +452,12 @@ export default function Viewer() {
 
   const submitRename = async () => {
     if (!recording || savingRename) return;
+    // Clipy can name the recording while the box is open: leaving the box
+    // untouched must not undo that.
+    if (renameDraft.trim() === renameFrom.current) {
+      cancelRename();
+      return;
+    }
     setSavingRename(true);
     setRenameError(null);
     try {

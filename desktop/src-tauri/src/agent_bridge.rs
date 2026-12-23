@@ -1145,6 +1145,7 @@ async fn finish_local_session<R: Runtime>(
         let details = crate::local::AgentDetails {
             title: session.title.clone(),
             description: session.description.clone(),
+            ..Default::default()
         };
         if let Err(err) = crate::local::save_agent_details(&dir, &details) {
             tracing::warn!("agent title and description could not be saved: {err:#}");

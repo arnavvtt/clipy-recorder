@@ -288,7 +288,10 @@ pub fn set_recording_controls_hint(
             crate::capture_visibility::Surface::Controls,
         );
     }
-    overlay.show().map_err(|e| e.to_string())
+    if overlay.is_visible().unwrap_or(false) {
+        return Ok(());
+    }
+    crate::show_without_taking_focus(&overlay).map_err(|e| e.to_string())
 }
 
 pub fn init(app: &AppHandle) -> tauri::Result<()> {

@@ -29,7 +29,8 @@
       "localReady": "已就绪",
       "signedInAs": "已登录：{email}",
       "signOut": "退出登录",
-      "doTask": "执行任务（测试版）…"
+      "doTask": "执行任务（测试版）…",
+      "clipboardHistory": "剪贴板历史…"
     },
     "appMenu": {
       "checkForUpdates": "检查更新…",
@@ -314,7 +315,9 @@
       "video": "视频和音频",
       "preferences": "偏好设置",
       "shortcuts": "快捷键",
-      "advanced": "高级"
+      "advanced": "高级",
+      "show": "边看边说",
+      "clipboard": "剪贴板"
     },
     "clipboardSubtitle": {
       "off": "粘贴你之前复制过的任何内容。只保存在这台 {device} 上。",
@@ -468,6 +471,71 @@
         "mac": "只录制单个窗口时不会显示它们。请改为录制屏幕或区域。",
         "other": "开启这些选项录制的内容会注明画面中有 Clipy 的窗口。"
       }
+    },
+    "clipboardTab": {
+      "title": "现在复制，随时粘贴",
+      "body": "Clipy 会记住你复制的文本和图片。在任何应用中打开列表，选一项即可粘贴。",
+      "open": "打开剪贴板历史",
+      "shortcut": "快捷键",
+      "shortcutHint": "在任何应用中打开剪贴板历史。",
+      "change": "更改",
+      "set": "设置快捷键",
+      "sample": {
+        "text": "感谢今天的通话，以下是我们商定的内容。"
+      },
+      "tricks": {
+        "title": "小提示",
+        "search": {
+          "title": "输入即可搜索",
+          "body": "打开列表后直接输入，就能找到几天前复制的内容。"
+        },
+        "star": {
+          "title": "给常用内容加星标",
+          "body": "收藏会排在最上面，不会自动清除。"
+        },
+        "images": {
+          "title": "图片和听写也在",
+          "body": "截图、复制的图片和你听写的文字都在列表里。"
+        },
+        "private": {
+          "title": "只留在你这里",
+          "body": "历史记录只保存在这台 {device} 上。从密码管理器复制的密码不会被记录。"
+        }
+      }
+    },
+    "showTab": {
+      "intro": "有些事演示比打字更容易。按住一个键，边说边指向屏幕。你的 AI 智能体会收到你说的话和你所演示内容的录屏。",
+      "lesson": "“演示”的用法",
+      "step": "第 {number} 步：{title}",
+      "pause": "暂停",
+      "play": "播放",
+      "sayings": {
+        "title": "演示时可以这样说",
+        "design": {
+          "who": "修改设计",
+          "words": "“把这个按钮做成那边那个的样子。”"
+        },
+        "bug": {
+          "who": "反馈问题",
+          "words": "“我点这里，总额就变成零了。查查原因。”"
+        },
+        "support": {
+          "who": "回复客户",
+          "words": "“对方卡在这个页面了。写一封回复，一步步教他操作。”"
+        },
+        "report": {
+          "who": "看懂报表",
+          "words": "“这个数字上周下降了。发生了什么变化？”"
+        }
+      },
+      "keys": "你的按键",
+      "noKey": "未设置",
+      "showHint": "你说的话和屏幕录制，交给 AI 智能体。",
+      "dictateHint": "只有你说的话，输入到光标所在位置。",
+      "changeKeys": "想换别的按键？",
+      "changeKeysHint": "选一个说话时方便按住的键。",
+      "openShortcuts": "打开快捷键",
+      "unsupported": "“演示”需要 X11 会话。请在登录电脑时选择它，然后重新打开 Clipy。"
     }
   },
   "ui": {
@@ -1520,6 +1588,13 @@
       "saving": "正在保存…",
       "savePdf": "另存为 PDF…",
       "disclosure": "会把转录文本、关键时刻说明和被点击元素的标签发送给 Clipy 来撰写文档。视频和截图保留在这台{device}上，文档保存在录屏旁边。"
+    },
+    "retention": {
+      "label": "录制保留时间",
+      "confirm": "{count, plural, other {有 # 个录制}}已超过 {days} 天，将立即移到废纸篓。加星标的录制会保留。",
+      "confirmWindows": "{count, plural, other {有 # 个录制}}已超过 {days} 天，将立即移到回收站。加星标的录制会保留。",
+      "apply": "更改",
+      "cancel": "取消"
     }
   },
   "cloudUpload": {

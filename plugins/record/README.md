@@ -69,7 +69,8 @@ longer (up to 29 minutes).
   leaves your PC.
 - With the Clipy app, the transcript text, the names of what you clicked, a
   sample of your clicks, pointer movements and key presses, and the size of the
-  recorded area go to Clipy to pick the key moments. With Clipy Local, the
+  recorded area go to Clipy to pick the key moments and name the recording.
+  With Clipy Local, the
   video and screenshots stay on your computer. Audio goes to a transcription
   provider only if you configure one; transcript and interaction data go to a
   model provider only if you configure one.

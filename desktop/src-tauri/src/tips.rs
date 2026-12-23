@@ -918,9 +918,9 @@ async fn run_action(app: AppHandle, action: &'static str) {
                 tracing::warn!("tip could not open clipboard history: {err}");
             }
             // Clipboard history is off (or it could not open): its switch
-            // is in Settings → Shortcuts.
+            // is in Settings → Clipboard.
             if !clipboard_open(&app) && !crate::tray::capture_in_progress(&app) {
-                open_settings(&app, "shortcuts").await;
+                open_settings(&app, "clipboard").await;
             }
         }
         "openLibrary" => {

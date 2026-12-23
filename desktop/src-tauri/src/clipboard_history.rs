@@ -1312,6 +1312,7 @@ pub fn init(app: &AppHandle) {
     let history = ClipboardHistory::load(path, is_enabled(app));
     history.expire(now_ms());
     app.manage(history);
+    open_on_request(app);
     #[cfg(target_os = "linux")]
     close_picker_when_a_take_starts(app);
 
@@ -1569,6 +1570,30 @@ fn picker_size(work_width: f64, work_height: f64) -> (f64, f64) {
     let width = (work_width * 0.64).clamp(760.0_f64.min(work_width * 0.95), 1500.0);
     let height = (work_height * 0.72).clamp(520.0_f64.min(work_height * 0.9), 940.0);
     (width.round(), height.round())
+}
+
+/// Sent by the tray menu, which is generic over the runtime and cannot call
+/// `toggle_picker` itself.
+pub const EVENT_OPEN_REQUESTED: &str = "clipboard-history:open-requested";
+
+/// Opens the picker for the tray menu. With the history off there is nothing
+/// to open, so it shows the Settings page that turns it on.
+fn open_on_request(app: &AppHandle) {
+    use tauri::Listener;
+    let handle = app.clone();
+    app.listen_any(EVENT_OPEN_REQUESTED, move |_| {
+        let app = handle.clone();
+        tauri::async_runtime::spawn(async move {
+            let opened = if is_enabled(&app) {
+                open_clipboard_history(app).await
+            } else {
+                crate::settings_window::show_settings_window(app, Some("clipboard".into())).await
+            };
+            if let Err(error) = opened {
+                tracing::warn!("clipboard history did not open: {error}");
+            }
+        });
+    });
 }
 
 pub async fn toggle_picker(app: AppHandle) -> Result<(), String> {
@@ -2134,6 +2159,18 @@ pub(crate) fn activate_target(target: PasteTarget) -> bool {
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) fn clipy_is_frontmost() -> bool {
     platform::own_app_frontmost()
+}
+
+/// Opens the picker, or leaves it open: the button in Settings.
+#[tauri::command]
+pub async fn open_clipboard_history(app: AppHandle) -> Result<(), String> {
+    let open = app
+        .get_webview_window(LABEL)
+        .is_some_and(|window| window.is_visible().unwrap_or(false));
+    if open {
+        return Ok(());
+    }
+    toggle_picker(app).await
 }
 
 /// Esc: close without pasting, back in the app the user was typing in.

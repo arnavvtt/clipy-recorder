@@ -198,6 +198,9 @@ pub fn init<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
             "whats_new" => crate::whats_new::open_from_menu(app),
             "settings" => crate::settings_window::open_from_menu(app),
             "local_library" => crate::local::library::open_from_menu(app),
+            "clipboard_history" => {
+                let _ = app.emit(crate::clipboard_history::EVENT_OPEN_REQUESTED, ());
+            }
             "pointer" => crate::pointer::toggle_pointer_mode(app),
             "do_task" => crate::act::open_box_from_menu(app),
             "quit" => app.exit(0),
@@ -454,6 +457,8 @@ fn build_menu<R: Runtime>(
     // Idle menu only: every local recording on this machine, in one window.
     let local_library =
         MenuItem::with_id(app, "local_library", t("tray.localLibrary"), true, None::<&str>)?;
+    let clipboard_history =
+        MenuItem::with_id(app, "clipboard_history", t("tray.clipboardHistory"), true, None::<&str>)?;
     // Idle menu only too: during a recording the recording's own Flare has
     // the overlay. The shortcut is shown, not bound: the pointer thread reads
     // the keys itself (`pointer.rs`).
@@ -520,6 +525,7 @@ fn build_menu<R: Runtime>(
             }
             items.extend([
                 &local_library as &dyn tauri::menu::IsMenuItem<R>,
+                &clipboard_history,
                 &open_recordings_folder,
                 &settings,
                 &whats_new,
