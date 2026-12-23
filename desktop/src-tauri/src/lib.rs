@@ -150,6 +150,7 @@ mod do_mode;
 // Dictation streamed to Clipy cloud while the key is held (Mac, Windows,
 // Linux).
 mod cloud_stream;
+mod ogg_opus;
 
 // Settings → Transcription: Apple Speech or a downloaded open-source model.
 mod transcription_models;

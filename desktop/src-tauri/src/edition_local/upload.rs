@@ -47,6 +47,11 @@ pub(crate) fn is_upload_cancelled(error: &anyhow::Error) -> bool {
         .any(|cause| cause.downcast_ref::<UploadCancelled>().is_some())
 }
 
+/// The local edition asks no Clipy server for a dictation clip.
+pub(crate) fn validated_direct_origin(_api_base: &str, _direct: Option<&str>) -> Option<String> {
+    None
+}
+
 pub struct StreamingUploader;
 
 impl StreamingUploader {

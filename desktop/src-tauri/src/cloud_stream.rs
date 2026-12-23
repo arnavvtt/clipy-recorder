@@ -72,10 +72,25 @@ const MAX_PIECE_SAMPLES: usize = PCM_RATE as usize * 10;
 /// grow on a slow connection instead of piling up.
 const PIECES_IN_FLIGHT: usize = 3;
 const PIECE_TIMEOUT: Duration = Duration::from_secs(10);
-/// The release goes out again on another connection when it has no answer by
+/// The release goes out again, over the other route, when it has no answer by
 /// then. On the owner's network one request in ten stalled for a second, and
 /// a second one passed it. Clipy answers both with the same words.
 const SECOND_RELEASE: Duration = Duration::from_millis(350);
+/// The same for the first request, to the usual host both times: every
+/// account asks it, and a second token costs Clipy a request to Deepgram.
+const SECOND_TOKEN: Duration = Duration::from_millis(1_200);
+/// The same for a piece, which nobody is waiting for yet.
+const SECOND_PIECE: Duration = Duration::from_millis(800);
+
+/// How long to give the first copy: longer for a big one, as two at once
+/// would slow each other down. About 2 Mbit/s.
+fn second_after(base: Duration, bytes: usize) -> Duration {
+    base + Duration::from_micros(4 * bytes as u64)
+}
+
+/// Clipy's address and its direct one, from the last clip, so the next key
+/// press asks for its clip there as well.
+static DIRECT: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
 
 /// The capture thread's end of the stream.
 pub(crate) struct Feed(mpsc::UnboundedSender<Vec<f32>>, Arc<Progress>);
@@ -271,25 +286,47 @@ async fn run(
     };
     let sent_samples = usage.sent_samples.clone();
     let token_started = Instant::now();
-    let grant: Value = http
-        .post(format!("{}/api/stt/v1/token", base_url.trim_end_matches('/')))
-        .timeout(CONNECT_TIMEOUT)
-        .bearer_auth(&bearer)
-        // The server picks Deepgram's language from these and adds the
-        // account's dictionary; an older server ignores the body.
-        .json(&token_request(&choice, &words))
-        .send()
-        .await
-        .context("streaming token request")?
-        .error_for_status()
-        .map_err(|error| anyhow!("streaming token refused: HTTP {}", error.status().map_or(0, |s| s.as_u16())))?
+    // The server picks Deepgram's language from these and adds the account's
+    // dictionary; an older server ignores the body.
+    let mut ask = token_request(&choice, &words);
+    // Two copies of the request open the same clip.
+    ask["clipId"] = json!(uuid::Uuid::new_v4().to_string());
+    let token = |base: String| {
+        let request = http
+            .post(format!("{}/api/stt/v1/token", base.trim_end_matches('/')))
+            .timeout(CONNECT_TIMEOUT)
+            .bearer_auth(&bearer)
+            .json(&ask);
+        async move { request.send().await?.error_for_status() }
+    };
+    let known_direct = DIRECT.lock().ok().and_then(|direct| direct.clone()).filter(|direct| direct.0 == base_url);
+    let answer = match known_direct {
+        Some((_, direct)) => twice(token(direct), token(base_url.clone()), SECOND_RELEASE).await,
+        None => twice(token(base_url.clone()), token(base_url.clone()), SECOND_TOKEN).await,
+    };
+    let grant: Value = answer
+        .map_err(|error| match error.status() {
+            Some(status) => anyhow!("streaming token refused: HTTP {}", status.as_u16()),
+            None => anyhow!(error).context("streaming token request"),
+        })?
         .json()
         .await
         .context("streaming token answer")?;
+    let direct_url = crate::upload::validated_direct_origin(&base_url, grant["clip"]["directBase"].as_str());
+    if let Ok(mut known) = DIRECT.lock() {
+        *known = direct_url.clone().map(|direct| (base_url.clone(), direct));
+    }
     if let Some(id) = grant["clip"]["id"].as_str() {
         progress.clip.store(true, Ordering::Relaxed);
         allowed.await.map_err(|_| anyhow!("dictation was not allowed"))?;
-        let clip = Clip { http, base_url, bearer, id: id.to_string() };
+        let clip = Clip {
+            http,
+            direct_url,
+            base_url,
+            bearer,
+            id: id.to_string(),
+            opus: grant["clip"]["opus"] == true,
+        };
         return run_clip(clip, &words, audio).await;
     }
     let token = grant["access_token"]
@@ -366,149 +403,164 @@ async fn run(
 struct Clip {
     http: reqwest::Client,
     base_url: String,
+    /// Clipy's server without Cloudflare in front of it, tried first.
+    direct_url: Option<String>,
     bearer: String,
     id: String,
+    /// Clipy takes the audio compressed.
+    opus: bool,
 }
 
 impl Clip {
-    fn url(&self, route: &str) -> Result<url::Url> {
-        let mut url = url::Url::parse(&format!("{}/api/stt/v1/{route}", self.base_url.trim_end_matches('/')))
-            .context("clip URL")?;
-        url.query_pairs_mut().append_pair("clip", &self.id);
-        Ok(url)
+    /// The address of `route`, directly and the usual way. The same twice when
+    /// there is only one.
+    fn urls(&self, route: &str, query: &[(&str, &str)]) -> Result<[url::Url; 2]> {
+        let at = |base: &str| -> Result<url::Url> {
+            let mut url = url::Url::parse(&format!("{}/api/stt/v1/{route}", base.trim_end_matches('/'))).context("clip URL")?;
+            url.query_pairs_mut().append_pair("clip", &self.id).extend_pairs(query);
+            Ok(url)
+        };
+        Ok([at(self.direct_url.as_deref().unwrap_or(&self.base_url))?, at(&self.base_url)?])
     }
 
-    /// Sends one piece, with one quick second try. The piece's number once
-    /// Clipy has it, or `None` when it did not get through: the release then
-    /// carries it. An error when Clipy refused it.
-    async fn send_piece(self, seq: usize, pcm: Arc<Vec<u8>>) -> Result<Option<usize>> {
-        let mut url = self.url("piece")?;
-        url.query_pairs_mut().append_pair("seq", &seq.to_string());
-        let mut tried = false;
-        loop {
-            let sent = self
-                .http
-                .post(url.clone())
-                .timeout(PIECE_TIMEOUT)
-                .bearer_auth(&self.bearer)
-                .header("Content-Type", "application/octet-stream")
-                .body(pcm.to_vec())
-                .send()
-                .await
-                .and_then(|response| response.error_for_status());
-            match sent {
-                Ok(_) => return Ok(Some(seq)),
-                // Clipy refused it: a second try gets the same answer.
-                Err(error) if error.status().is_some_and(|s| s.is_client_error()) => {
-                    return Err(error.without_url()).context("dictation piece");
-                }
-                Err(_) if tried => return Ok(None),
-                Err(_) => tried = true,
+    /// The request body for `samples`, and its type.
+    async fn body(&self, samples: Vec<i16>) -> (&'static str, Vec<u8>) {
+        let samples = Arc::new(samples);
+        if self.opus {
+            let input = samples.clone();
+            // Two seconds of work for ten minutes of audio.
+            let encoded = tokio::task::spawn_blocking(move || crate::ogg_opus::encode(&input)).await;
+            match encoded.map_err(anyhow::Error::from).and_then(|encoded| encoded) {
+                Ok(file) => return ("audio/ogg", file),
+                Err(error) => tracing::warn!("dictation audio not compressed: {error:#}"),
             }
         }
+        ("application/octet-stream", samples.iter().flat_map(|s| s.to_le_bytes()).collect())
     }
 
-    /// The release: the audio after the first `pieces`, and the words back.
-    async fn finish(&self, pieces: usize, tail: Vec<u8>, words: &[String]) -> Result<Heard> {
-        let url = self.release_url(pieces, words)?;
-        let first = self.release(url.clone(), tail.clone());
-        tokio::pin!(first);
-        tokio::select! {
-            heard = &mut first => return heard,
-            _ = tokio::time::sleep(SECOND_RELEASE) => {}
-        }
-        let second = self.release(url, tail);
-        tokio::pin!(second);
-        // The first answer wins; one failure leaves it to the other.
-        tokio::select! {
-            heard = &mut first => match heard {
-                Ok(heard) => Ok(heard),
-                Err(_) => second.await,
-            },
-            heard = &mut second => match heard {
-                Ok(heard) => Ok(heard),
-                Err(_) => first.await,
-            },
-        }
-    }
-
-    fn release_url(&self, pieces: usize, words: &[String]) -> Result<url::Url> {
-        let mut url = self.url("listen")?;
-        {
-            let mut query = url.query_pairs_mut();
-            query
-                .append_pair("pieces", &pieces.to_string())
-                // For Deepgram, when Clipy's second engine fails.
-                .append_pair("smart_format", "true")
-                .append_pair("punctuate", "true")
-                .append_pair("utterances", "true")
-                .append_pair("language", "multi");
-            for term in keyterms(words) {
-                query.append_pair("keyterm", term);
-            }
-        }
-        Ok(url)
-    }
-
-    async fn release(&self, url: url::Url, tail: Vec<u8>) -> Result<Heard> {
-        let answer: Value = self
-            .http
+    async fn post(&self, url: url::Url, body: (&'static str, Vec<u8>), timeout: Duration) -> reqwest::Result<reqwest::Response> {
+        self.http
             .post(url)
-            .timeout(CLIP_MAX_WAIT)
+            .timeout(timeout)
             .bearer_auth(&self.bearer)
-            .header("Content-Type", "application/octet-stream")
-            .body(tail)
+            .header("Content-Type", body.0)
+            .body(body.1)
             .send()
             .await
             .and_then(|response| response.error_for_status())
             .map_err(|error| error.without_url())
-            .context("dictation clip")?
-            .json()
+    }
+
+    /// Sends one piece. Its number once Clipy has it, or `None` when it did
+    /// not get through: the release then carries it. An error when Clipy
+    /// refused it.
+    async fn send_piece(self, seq: usize, samples: Vec<i16>) -> Result<Option<usize>> {
+        let [first, second] = self.urls("piece", &[("seq", &seq.to_string())])?;
+        let body = self.body(samples).await;
+        let after = second_after(SECOND_PIECE, body.1.len());
+        let sent = twice(
+            self.post(first, body.clone(), PIECE_TIMEOUT),
+            self.post(second, body, PIECE_TIMEOUT),
+            after,
+        )
+        .await;
+        match sent {
+            Ok(_) => Ok(Some(seq)),
+            Err(error) if error.status().is_some_and(|status| status.is_client_error()) => {
+                Err(error).context("dictation piece")
+            }
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// The release: the audio after the first `pieces`, and the words back.
+    async fn finish(&self, pieces: usize, tail: &[i16], words: &[String]) -> Result<Heard> {
+        let pieces = pieces.to_string();
+        let mut query = vec![
+            ("pieces", pieces.as_str()),
+            // For Deepgram, when Clipy's second engine fails.
+            ("smart_format", "true"),
+            ("punctuate", "true"),
+            ("utterances", "true"),
+            ("language", "multi"),
+        ];
+        query.extend(keyterms(words).into_iter().map(|term| ("keyterm", term)));
+        let [first, second] = self.urls("listen", &query)?;
+        let body = self.body(tail.to_vec()).await;
+        let after = second_after(SECOND_RELEASE, body.1.len());
+        twice(self.release(first, body.clone()), self.release(second, body), after)
             .await
-            .map_err(|error| error.without_url())
-            .context("dictation clip answer")?;
+            .context("dictation clip")
+    }
+
+    async fn release(&self, url: url::Url, body: (&'static str, Vec<u8>)) -> reqwest::Result<Heard> {
+        let answer = self.post(url, body, CLIP_MAX_WAIT).await?;
+        let answer: Value = answer.json().await.map_err(|error| error.without_url())?;
         Ok(clip_words(&answer))
+    }
+}
+
+/// Runs `first`, and `second` beside it once `first` failed or took longer
+/// than `after`. The first answer wins, and any failure leaves it to the
+/// other: a second release is refused while the first is still being answered.
+async fn twice<T>(
+    first: impl std::future::Future<Output = reqwest::Result<T>>,
+    second: impl std::future::Future<Output = reqwest::Result<T>>,
+    after: Duration,
+) -> reqwest::Result<T> {
+    tokio::pin!(first, second);
+    tokio::select! {
+        answer = &mut first => return if answer.is_err() { second.await } else { answer },
+        _ = tokio::time::sleep(after) => {}
+    }
+    tokio::select! {
+        answer = &mut first => if answer.is_err() { second.await } else { answer },
+        answer = &mut second => if answer.is_err() { first.await } else { answer },
     }
 }
 
 /// Sends the audio in pieces as it is captured, then the last of it once the
 /// capture ends. An error leaves the whole clip to the batch request.
 async fn run_clip(clip: Clip, words: &[String], mut audio: mpsc::UnboundedReceiver<Vec<f32>>) -> Result<Heard> {
-    let mut sending = tokio::task::JoinSet::new();
-    let mut waiting: Vec<f32> = Vec::new();
-    let mut pieces: Vec<Arc<Vec<u8>>> = Vec::new();
-    let mut arrived: Vec<bool> = Vec::new();
+    let mut sending = tokio::task::JoinSet::<Result<Option<usize>>>::new();
+    let mut samples: Vec<i16> = Vec::new();
+    // Where each piece ends in `samples`, and whether it is known to have arrived.
+    let mut pieces: Vec<(usize, bool)> = Vec::new();
     loop {
         tokio::select! {
-            samples = audio.recv() => match samples {
-                Some(samples) => waiting.extend(samples),
+            captured = audio.recv() => match captured {
+                Some(captured) => samples.extend(captured.into_iter().map(pcm_sample)),
                 None => break,
             },
             Some(sent) = sending.join_next() => {
                 if let Some(seq) = sent.context("dictation piece task")?? {
-                    arrived[seq] = true;
+                    pieces[seq].1 = true;
                 }
             }
         }
-        while waiting.len() > PIECE_SAMPLES && sending.len() < PIECES_IN_FLIGHT {
+        loop {
+            let start = pieces.last().map_or(0, |(end, _)| *end);
+            let waiting = samples.len() - start;
+            if waiting <= PIECE_SAMPLES || sending.len() >= PIECES_IN_FLIGHT {
+                break;
+            }
             // One sample at least stays for the release: an empty body goes
             // out with no length, which Clipy refuses.
-            let rest = waiting.split_off((waiting.len() - 1).min(MAX_PIECE_SAMPLES));
-            let piece = Arc::new(pcm_bytes(&std::mem::replace(&mut waiting, rest)));
-            sending.spawn(clip.clone().send_piece(pieces.len(), piece.clone()));
-            pieces.push(piece);
-            arrived.push(false);
+            let end = start + (waiting - 1).min(MAX_PIECE_SAMPLES);
+            sending.spawn(clip.clone().send_piece(pieces.len(), samples[start..end].to_vec()));
+            pieces.push((end, false));
         }
     }
-    if waiting.is_empty() {
+    if samples.is_empty() {
         return Err(anyhow!("no audio was captured"));
     }
     // Everything after the last piece known to have arrived goes with the
-    // release, so nothing waits for one that is stuck on its way.
-    let there = arrived.iter().take_while(|arrived| **arrived).count();
-    let mut tail = pieces[there..].iter().flat_map(|piece| piece.iter().copied()).collect::<Vec<u8>>();
-    tail.extend(pcm_bytes(&waiting));
-    clip.finish(there, tail, words).await
+    // release, so nothing waits for one that is stuck on its way, and those
+    // stop taking up the connection.
+    drop(sending);
+    let there = pieces.iter().take_while(|(_, arrived)| *arrived).count();
+    let start = there.checked_sub(1).map_or(0, |last| pieces[last].0);
+    clip.finish(there, &samples[start..], words).await
 }
 
 /// The words in Clipy's answer, which has the shape of Deepgram's
@@ -725,10 +777,11 @@ fn spoken_language(finals: &[(Value, Option<String>)]) -> Option<String> {
 
 /// Little-endian 16-bit PCM, as `encoding=linear16` expects.
 fn pcm_bytes(samples: &[f32]) -> Vec<u8> {
-    samples
-        .iter()
-        .flat_map(|&s| ((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16).to_le_bytes())
-        .collect()
+    samples.iter().flat_map(|&s| pcm_sample(s).to_le_bytes()).collect()
+}
+
+fn pcm_sample(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
 }
 
 /// Adds a final result's words, and the language Deepgram reports for them,
@@ -768,7 +821,8 @@ mod tests {
 
     /// Streams a 16 kHz mono WAV through Clipy in real time. Needs a Clipy
     /// session token: `CLIPY_STREAM_TEST_BEARER=... CLIPY_STREAM_TEST_WAV=...
-    /// cargo test --lib cloud_stream -- --ignored`.
+    /// cargo test --lib cloud_stream -- --ignored`. `CLIPY_STREAM_TEST_URL`
+    /// is another server than clipy.online.
     #[tokio::test]
     #[ignore]
     async fn streams_a_wav_through_clipy() {
@@ -784,7 +838,7 @@ mod tests {
         gate.send(()).unwrap();
         let task = tokio::spawn(run(
             bearer,
-            "https://clipy.online".into(),
+            std::env::var("CLIPY_STREAM_TEST_URL").unwrap_or_else(|_| "https://clipy.online".into()),
             words,
             crate::dictation_language::stream_choice(crate::dictation_language::AUTO, Some("en-US")),
             allowed,
@@ -792,7 +846,10 @@ mod tests {
             Arc::default(),
         ));
         for chunk in samples.chunks(1600) {
-            tx.send(chunk.to_vec()).unwrap();
+            // Closed when the stream failed: its error shows below.
+            if tx.send(chunk.to_vec()).is_err() {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         let released = Instant::now();
@@ -863,7 +920,7 @@ mod tests {
     }
 
     fn clip_at(base_url: String) -> Clip {
-        Clip { http: reqwest::Client::new(), base_url, bearer: "t".into(), id: "clip-1".into() }
+        Clip { http: reqwest::Client::new(), base_url, direct_url: None, bearer: "t".into(), id: "clip-1".into(), opus: false }
     }
 
     #[tokio::test]
@@ -929,6 +986,73 @@ mod tests {
         let seen = seen.lock().unwrap();
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[0], seen[1]);
+    }
+
+    #[tokio::test]
+    async fn compressed_audio_goes_directly_and_comes_back_whole() {
+        let (direct, seen) = fake_clipy("200 OK").await;
+        let (usual, unused) = fake_clipy("200 OK").await;
+        let clip = Clip { direct_url: Some(direct), opus: true, ..clip_at(usual) };
+        let (tx, rx) = mpsc::unbounded_channel();
+        let task = tokio::spawn(async move { run_clip(clip, &[], rx).await });
+        let samples: Vec<f32> = (0..35_200).map(|i| (i as f32 * 0.1).sin() * 0.3).collect();
+        for chunk in samples.chunks(1600) {
+            tx.send(chunk.to_vec()).unwrap();
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+        drop(tx);
+        task.await.unwrap().unwrap();
+        let (mut length, mut bytes) = (0, 0);
+        let seen = seen.lock().unwrap().clone();
+        let (finish, _) = seen.iter().find(|(line, _)| line.contains("/listen")).unwrap();
+        let number = |line: &str, name: &str| line.split(name).nth(1)?.split(['&', ' ']).next()?.parse::<usize>().ok();
+        let there = number(finish, "pieces=").unwrap();
+        for (line, body) in &seen {
+            // A piece whose answer had not come yet is in the release too.
+            if number(line, "seq=").is_none_or(|seq| seq < there) {
+                length += crate::ogg_opus::tests::decode(body).len();
+                bytes += body.len();
+            }
+        }
+        assert_eq!(length, samples.len());
+        assert!(bytes < samples.len() / 2, "{bytes} bytes");
+        assert!(unused.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_usual_route_takes_over_when_the_direct_one_is_down() {
+        let (usual, seen) = fake_clipy("200 OK").await;
+        // Nothing listens on port 1.
+        let clip = Clip { direct_url: Some("http://127.0.0.1:1".into()), ..clip_at(usual) };
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(vec![0.1; PIECE_SAMPLES + 1]).unwrap();
+        let task = tokio::spawn(async move { run_clip(clip, &[], rx).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        drop(tx);
+        assert_eq!(task.await.unwrap().unwrap().segments[0]["text"], "Move it right.");
+        let lines: Vec<String> = seen.lock().unwrap().iter().map(|(line, _)| line.clone()).collect();
+        assert!(lines[0].contains("/piece?clip=clip-1&seq=0 ") && lines[1].contains("&pieces=1&"), "{lines:?}");
+    }
+
+    /// Clipy turns the second copy away when the engine failed and the first
+    /// one is getting Deepgram's words.
+    #[tokio::test]
+    async fn a_refused_second_copy_leaves_the_first_one_running() {
+        let (refusing, _) = fake_clipy("409 Conflict").await;
+        let refused = || async { reqwest::get(&refusing).await?.error_for_status().map(|_| "refused") };
+        let slow = || async {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok("words")
+        };
+        assert_eq!(twice(slow(), refused(), Duration::from_millis(10)).await.unwrap(), "words");
+        assert_eq!(twice(refused(), slow(), Duration::from_secs(5)).await.unwrap(), "words");
+        assert!(twice(refused(), refused(), Duration::from_millis(1)).await.is_err());
+    }
+
+    #[test]
+    fn a_big_release_waits_longer_before_a_second_copy() {
+        assert!(second_after(SECOND_RELEASE, 4_000) < Duration::from_millis(400));
+        assert!(second_after(SECOND_RELEASE, 900_000) > Duration::from_secs(3));
     }
 
     #[tokio::test]
