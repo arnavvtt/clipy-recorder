@@ -142,6 +142,7 @@ pub(crate) fn card_shown_at() -> Option<Instant> {
 /// The Do key is held.
 pub(crate) fn listening(app: &AppHandle) {
     set(app, Some(Ui::default()));
+    super::prepare_to_run(app);
 }
 
 /// The key was let go: turning the words into text.
@@ -162,6 +163,7 @@ pub(crate) fn take_ended(app: &AppHandle) {
         .as_ref()
         .is_some_and(|ui| matches!(ui.phase, Phase::Listening | Phase::Hearing));
     if of_the_take {
+        super::drop_prepared();
         set(app, None);
     }
 }

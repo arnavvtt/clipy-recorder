@@ -108,6 +108,9 @@ pub(crate) struct StepTiming {
     /// Reading the window before asking the model.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub look_ms: Option<u64>,
+    /// How many controls it found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub controls: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub first_token_ms: Option<u64>,
     /// The model's whole answer.

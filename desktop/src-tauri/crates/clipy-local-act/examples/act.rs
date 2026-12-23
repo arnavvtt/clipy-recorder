@@ -35,7 +35,7 @@ async fn main() {
     let planner = match planner {
         "claude" => PlannerConfig::ClaudeCli {
             path: None,
-            model: None,
+            model: std::env::var("ACT_MODEL").ok(),
         },
         "codex" => PlannerConfig::CodexCli {
             path: None,
@@ -45,6 +45,8 @@ async fn main() {
     };
     let mut config = ActConfig::new(mode, planner);
     config.runs_dir = std::env::temp_dir().join("clipy-act-example");
+    config.may_come_forward = std::env::var_os("ACT_FORWARD").is_some();
+    config.system_open = true;
     config.focus = args.get(3).map(|pid| WindowRef {
         pid: pid.parse().expect("a process id"),
         window_id: None,
@@ -58,7 +60,16 @@ async fn main() {
             let _ = lines.send(line);
         }
     });
-    let (handle, mut events) = start(task, config);
+    // As in the app, where the driver and the model start while the person
+    // still talks.
+    let (handle, mut events) = if std::env::var_os("ACT_PREPARE").is_some() {
+        let prepared = clipy_local_act::prepare(config.clone());
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        println!("--- the task is known now");
+        prepared.start(task, config)
+    } else {
+        start(task, config)
+    };
     let mut asked = None;
     loop {
         tokio::select! {

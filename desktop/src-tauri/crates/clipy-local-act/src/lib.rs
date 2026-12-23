@@ -12,6 +12,7 @@ mod command;
 mod config;
 mod control;
 mod desk;
+mod direct;
 pub mod driver;
 mod event;
 #[cfg(feature = "fake")]
@@ -26,6 +27,7 @@ mod planner;
 mod recording;
 mod run;
 pub mod safety;
+mod sites;
 
 pub use command::{quote, Button, Command, Place};
 pub use config::{
@@ -42,7 +44,8 @@ pub use parse::{parse_batch, parse_keys, parse_line, ParseError};
 /// The model provider types `PlannerConfig::OpenAi` takes.
 pub use clipy_local_moments::{Preset, ProviderConfig};
 
-use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
+use tokio::sync::oneshot;
 
 /// Starts a run. It works on its own thread, so this can be called from
 /// anywhere, with or without an async runtime. The receiver ends after
@@ -50,52 +53,129 @@ use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver};
 pub fn start(task: String, config: ActConfig) -> (ActHandle, UnboundedReceiver<ActEvent>) {
     let (handle, control) = control::pair();
     let (tx, rx) = unbounded_channel();
-    let failed = tx.clone();
-    let spawned = std::thread::Builder::new()
-        .name("clipy-act".into())
-        .spawn(move || {
-            let runtime = match tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-            {
-                Ok(runtime) => runtime,
-                Err(e) => {
-                    let _ = tx.send(ActEvent::Failed {
-                        message: format!("could not start: {e}"),
-                        run_dir: None,
-                    });
-                    return;
-                }
-            };
-            let last = tx.clone();
-            let work = std::panic::AssertUnwindSafe(|| {
-                runtime.block_on(run(task, config, control, tx));
-            });
-            if std::panic::catch_unwind(work).is_err() {
-                let _ = last.send(ActEvent::Failed {
-                    message: "Something went wrong inside Clipy. Nothing more was done.".into(),
-                    run_dir: None,
-                });
-            }
-        });
-    if let Err(e) = spawned {
-        let _ = failed.send(ActEvent::Failed {
-            message: format!("could not start: {e}"),
-            run_dir: None,
-        });
+    let given = Given {
+        task,
+        config,
+        control,
+        tx,
+    };
+    let failed = given.tx.clone();
+    if let Err(e) = on_a_thread(move |runtime| runtime.block_on(given.run(None))) {
+        could_not_start(&failed, &e);
     }
     (handle, rx)
 }
 
-async fn run(
+/// A run that has its driver and its model up and waits for the task: made
+/// while the person still says it. Dropping it ends both.
+pub struct Prepared {
+    waits: oneshot::Sender<Given>,
+    made_for: String,
+}
+
+/// Nobody talks longer than this before they give a task.
+const PREPARED_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+
+/// What it was made for has to be what is wanted in the end.
+fn made_for(config: &ActConfig) -> String {
+    format!("{:?} {:?} {:?}", config.mode, config.planner, config.driver)
+}
+
+/// Gets everything ready for a run with this configuration. It reads the
+/// window once, on this computer, and tells no model anything.
+pub fn prepare(config: ActConfig) -> Prepared {
+    let (waits, given) = oneshot::channel::<Given>();
+    let made_for = made_for(&config);
+    // When there is no thread, `waits` has no other end and `start` says so.
+    let _ = on_a_thread(move |runtime| {
+        runtime.block_on(async {
+            let warm = tokio::spawn(run::warm_ahead(config));
+            match tokio::time::timeout(PREPARED_FOR, given).await {
+                Ok(Ok(given)) => given.run(Some(warm)).await,
+                _ => warm.abort(),
+            }
+        });
+    });
+    Prepared { waits, made_for }
+}
+
+impl Prepared {
+    /// Like [`start`], without the wait.
+    pub fn start(
+        self,
+        task: String,
+        config: ActConfig,
+    ) -> (ActHandle, UnboundedReceiver<ActEvent>) {
+        if self.made_for != made_for(&config) {
+            return start(task, config);
+        }
+        let (handle, control) = control::pair();
+        let (tx, rx) = unbounded_channel();
+        let given = Given {
+            task,
+            config,
+            control,
+            tx,
+        };
+        match self.waits.send(given) {
+            Ok(()) => (handle, rx),
+            Err(given) => start(given.task, given.config),
+        }
+    }
+}
+
+struct Given {
     task: String,
     config: ActConfig,
     control: control::Control,
-    tx: tokio::sync::mpsc::UnboundedSender<ActEvent>,
-) {
-    #[cfg(feature = "fake")]
-    if matches!(config.planner, PlannerConfig::Fake) {
-        return fake::run(task, config, control, tx).await;
+    tx: UnboundedSender<ActEvent>,
+}
+
+fn could_not_start(tx: &UnboundedSender<ActEvent>, e: &std::io::Error) {
+    let _ = tx.send(ActEvent::Failed {
+        message: format!("could not start: {e}"),
+        run_dir: None,
+    });
+}
+
+fn on_a_thread(
+    work: impl FnOnce(&tokio::runtime::Runtime) + Send + 'static,
+) -> std::io::Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    std::thread::Builder::new()
+        .name("clipy-act".into())
+        .spawn(move || work(&runtime))
+        .map(drop)
+}
+
+impl Given {
+    async fn run(self, warm: Option<tokio::task::JoinHandle<run::Warm>>) {
+        let last = self.tx.clone();
+        // A task of its own, so that a panic in it ends there.
+        if tokio::spawn(self.work(warm)).await.is_err() {
+            let _ = last.send(ActEvent::Failed {
+                message: "Something went wrong inside Clipy. Nothing more was done.".into(),
+                run_dir: None,
+            });
+        }
     }
-    run::run(task, config, control, tx).await;
+
+    async fn work(self, warm: Option<tokio::task::JoinHandle<run::Warm>>) {
+        let Given {
+            task,
+            config,
+            control,
+            tx,
+        } = self;
+        #[cfg(feature = "fake")]
+        if matches!(config.planner, PlannerConfig::Fake) {
+            return fake::run(task, config, control, tx).await;
+        }
+        if direct::run(&task, &config, &control, &tx).await {
+            return;
+        }
+        run::run(task, config, control, tx, warm).await;
+    }
 }

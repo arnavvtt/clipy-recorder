@@ -39,8 +39,14 @@ static SCROLL: LazyLock<Regex> = LazyLock::new(|| {
 static EDGE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:scroll|go) (?:all the way )?to the (top|bottom)(?: of the page)?$"));
 static PRESS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:press|hit)(?: the)? (.+?)(?: key)?$"));
-static OPEN: LazyLock<Regex> =
-    LazyLock::new(|| re(r"(?i)^(?:open|launch|start)(?: up)?(?: the)? (.+?)(?: app)?$"));
+static OPEN: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)^(?:open|launch|start|switch to|bring up|pull up)(?: up)?(?: the)? (.+?)(?: app| website| site)?$",
+    )
+});
+/// These lead to places inside an app too, so only a site is meant for sure.
+static GO: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)^(?:go to|visit|take me to)(?: the)? (.+?)(?: website| site)?$"));
 /// Words that make "open ..." a task, not an app's name.
 static TASKY: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -173,16 +179,31 @@ fn match_phrase(low: &str, said: &str) -> Option<Vec<Command>> {
             key(chord)
         };
     }
+    if let Some(url) = crate::sites::search(said) {
+        return Some(vec![Command::Open { what: url }]);
+    }
+    if let Some(found) = GO.captures(said) {
+        let what = found[1].trim().replace(" dot ", ".");
+        let known = crate::sites::site(&what).is_some()
+            || (!what.contains(' ') && crate::run::web_address(&what).is_some());
+        return known.then(|| vec![Command::Open { what }]);
+    }
     let app = OPEN.captures(said)?.get(1)?.as_str().trim();
+    let app = app.replace(" dot ", ".");
+    if cfg!(target_os = "macos")
+        && matches!(
+            low,
+            "open settings" | "open system settings" | "open system preferences"
+        )
+    {
+        let what = "System Settings".into();
+        return Some(vec![Command::Open { what }]);
+    }
     let plain = app.chars().count() <= MAX_APP_NAME
         && app.split(' ').count() <= 4
         && !app.contains(['/', '\\', '"', ':', '$', ';', '|', '&'])
-        && !TASKY.is_match(app);
-    plain.then(|| {
-        vec![Command::Open {
-            what: app.to_string(),
-        }]
-    })
+        && !TASKY.is_match(&app);
+    plain.then(|| vec![Command::Open { what: app.clone() }])
 }
 
 #[cfg(test)]
@@ -213,6 +234,12 @@ mod tests {
                 "open \"Text Editor\"".into(),
             ),
             ("open Safari please", "open \"Safari\"".into()),
+            ("go to YouTube", "open \"YouTube\"".into()),
+            ("open youtube dot com", "open \"youtube.com\"".into()),
+            (
+                "Search YouTube for cats.",
+                "open \"https://www.youtube.com/results?search_query=cats\"".into(),
+            ),
         ] {
             assert_eq!(lines(task), Some(vec![line]), "{task}");
         }
@@ -240,6 +267,9 @@ mod tests {
             "send it",
             "delete everything",
             "İopen Notes and",
+            "go to messages",
+            "take me to photos",
+            "visit the settings",
         ] {
             assert_eq!(instant(task), None, "{task}");
         }

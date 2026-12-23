@@ -14,14 +14,14 @@ use tokio::sync::mpsc::UnboundedSender;
 use tokio::task::JoinHandle;
 
 use crate::command::{quote, Button, Command, Place};
-use crate::config::{ActConfig, Mode, WindowRef};
+use crate::config::{self, ActConfig, Mode, WindowRef};
 use crate::control::{Control, Stopped};
-use crate::desk::{whole_control, Desk};
+use crate::desk::{belongs_to_the_system, whole_control, Desk};
 use crate::driver::{self, Client, DriverError, Reply as Answer};
 use crate::event::{ActEvent, Bounds, Outcome, PauseReason, Shape, StepStatus, Timings};
 use crate::folder::{describe, one_line, random_u32, Confirmed, Folder, Step, StepTiming, Verdict};
 use crate::history::History;
-use crate::look::{Element, Look};
+use crate::look::{takes_text, Element, Look};
 use crate::parse::{ParseError, Stream};
 use crate::planner::{prompt, PlanError, Planner};
 use crate::recording::{clean_up, Recording};
@@ -124,11 +124,19 @@ struct Run {
     desk: Desk,
     planner: Planner,
     recording: Option<Recording>,
+    /// The recording has begun.
+    filming: bool,
     history: History,
     deadline: Instant,
     actions: u32,
     /// Those the driver carried out.
     landed: u32,
+    /// And of these, the ones that opened an app or a page.
+    opened: u32,
+    /// Those that a page behind another window did not react to.
+    slept: u32,
+    /// Every command of this answer worked and could be seen to.
+    all_worked: bool,
     n: u32,
     /// Lines that were commands, not words.
     steps: u32,
@@ -156,6 +164,7 @@ pub(crate) async fn run(
     config: ActConfig,
     control: Control,
     tx: UnboundedSender<ActEvent>,
+    warm: Option<JoinHandle<Warm>>,
 ) {
     let task = task.trim().to_string();
     let fail = |message: String, folder: Option<&mut Folder>| {
@@ -175,12 +184,18 @@ pub(crate) async fn run(
         Ok(folder) => folder,
         Err(e) => return fail(format!("The run folder could not be made ({e})."), None),
     };
-    let planner = match Planner::new(&config.planner, prompt::system(config.mode)) {
-        Ok(planner) => planner,
-        Err(PlanError(why)) => return fail(why, Some(&mut folder)),
+    let ready = async {
+        match warm {
+            // One that broke off is not the end: it is started again.
+            Some(warm) => match warm.await {
+                Ok(Ok(ready)) => Ok(ready),
+                _ => warm_up(&config).await,
+            },
+            None => warm_up(&config).await,
+        }
     };
-    let desk = match control.or_stop(start_driver(&config)).await {
-        Ok(Ok(desk)) => desk,
+    let (desk, planner) = match control.or_stop(ready).await {
+        Ok(Ok(ready)) => ready,
         Ok(Err(why)) => return fail(why, Some(&mut folder)),
         Err(Stopped) => {
             folder.finish("stopped", "Stopped.", None, None);
@@ -207,8 +222,12 @@ pub(crate) async fn run(
         desk,
         planner,
         recording: None,
+        filming: false,
         actions: 0,
         landed: 0,
+        opened: 0,
+        slept: 0,
+        all_worked: true,
         n: 0,
         steps: 0,
         last: None,
@@ -236,6 +255,32 @@ pub(crate) async fn run(
     run.finish(end).await;
 }
 
+/// A click into a field did not leave the keyboard there.
+const FOCUS_MOVED: &str = "focus_moved";
+
+/// What a run needs before it can look at anything.
+pub(crate) type Warm = Result<(Desk, Planner), String>;
+
+async fn warm_up(config: &ActConfig) -> Warm {
+    let mut planner =
+        Planner::new(&config.planner, prompt::system(config.mode)).map_err(|PlanError(why)| why)?;
+    planner.warm();
+    Ok((start_driver(config).await?, planner))
+}
+
+/// The same while the person still says what they want. The driver's first
+/// answer takes it most of a second, and a browser that nobody has read yet
+/// takes seconds to list its page. So the window is read once here. That
+/// stays on this computer, and nothing of it is kept.
+pub(crate) async fn warm_ahead(config: ActConfig) -> Warm {
+    std::thread::spawn(safety::prepare);
+    let (mut desk, planner) = warm_up(&config).await?;
+    if desk.choose(config.focus.as_ref()).await.is_ok() {
+        let _ = desk.look(false).await;
+    }
+    Ok((desk, planner))
+}
+
 async fn start_driver(config: &ActConfig) -> Result<Desk, String> {
     let status = driver::status(&config.driver);
     let path = status
@@ -246,7 +291,7 @@ async fn start_driver(config: &ActConfig) -> Result<Desk, String> {
     let client = Client::start(&path, &home)
         .await
         .map_err(|e| format!("The driver could not start: {e}."))?;
-    Ok(Desk::new(client, config.mode))
+    Ok(Desk::new(client, config.mode, config::system_open(config)))
 }
 
 /// A refusal of one read is worth another try; a dead driver is not.
@@ -270,11 +315,12 @@ impl Run {
     async fn body(&mut self) -> Result<Infallible, End> {
         let focus = self.config.focus.clone();
         alive(self.desk.choose(focus.as_ref()).await)?;
+        let commands = Some(&self.task)
+            .filter(|_| self.config.mode != Mode::Guide)
+            .and_then(|task| crate::instant::instant(task));
         self.begin().await;
-        if self.config.mode != Mode::Guide {
-            if let Some(commands) = crate::instant::instant(&self.task) {
-                self.instant(commands).await?;
-            }
+        if let Some(commands) = commands {
+            self.instant(commands).await?;
         }
         let mut idle = 0;
         let mut bad = 0;
@@ -317,7 +363,8 @@ impl Run {
         }
     }
 
-    /// Says what is about to happen, then starts the recording.
+    /// Says what is about to happen. The recording starts with the first
+    /// question to the model: one key press is over before a video of it began.
     async fn begin(&mut self) {
         let window = self.desk.window().cloned();
         // A preview touches nothing, so there is nothing to film.
@@ -339,10 +386,18 @@ impl Run {
             }),
             recording: self.recording.as_ref().map(|r| r.scope),
         });
+    }
+
+    /// Starts the recording, while the first answer is on its way.
+    async fn roll(&mut self) {
+        if self.filming {
+            return;
+        }
+        // Said first: a stop while it starts still has to end it.
+        self.filming = true;
         if let Some(recording) = &self.recording {
-            match recording.start(&self.desk).await {
-                Some(began) => self.folder.set_clock(began),
-                None => self.recording = None,
+            if let Some(began) = recording.start(&self.desk).await {
+                self.folder.set_clock(began);
             }
         }
     }
@@ -409,6 +464,7 @@ impl Run {
         let took = ms(start.elapsed());
         self.times.look.push(took);
         self.turn.look_ms = Some(took);
+        self.turn.controls = Some(look.elements.len());
         if let (Some(_), Some(shot)) = (&self.recording, &look.shot) {
             self.folder.frame(&shot.png);
         }
@@ -419,11 +475,17 @@ impl Run {
     /// The inner error is an answer that could not be used.
     async fn turn(&mut self, look: &Look) -> Result<Result<(), String>, End> {
         let since = self.last.as_ref().map(|l| l.done);
+        if let Some(note) = self.asleep_note(look).await? {
+            self.notes.push(note);
+        }
         let notes = std::mem::take(&mut self.notes);
         let messages = self.history.add(look, since, &notes);
         self.emit(ActEvent::Thinking);
         self.turns += 1;
         let mut reply = self.planner.ask(messages);
+        self.all_worked = true;
+        self.planner.warm_next();
+        self.roll().await;
         let until = tokio::time::Instant::now() + self.config.limits.plan_timeout;
         let mut stream = Stream::default();
         let mut text = String::new();
@@ -543,10 +605,12 @@ impl Run {
                 self.emit(ActEvent::Say { text });
                 Ok(Flow::Next)
             }
-            Command::Done { .. } if acted && self.config.mode != Mode::Preview => {
+            Command::Done { .. }
+                if acted && !self.all_worked && self.config.mode != Mode::Preview =>
+            {
                 // It cannot have seen what its own commands did.
                 self.notes.push(
-                    "You answered done in the same answer as commands. Check in the window that it worked, then answer done alone.".into(),
+                    "You answered done in the same answer as commands, and not all of them could be seen to work. Check in the window, then answer done alone.".into(),
                 );
                 Ok(Flow::LookAgain)
             }
@@ -628,6 +692,12 @@ impl Run {
         if let Command::Open { what } = command {
             return self.open(command, what, planned).await;
         }
+        if matches!(command, Command::Key { keys } if self.config.mode == Mode::Background && belongs_to_the_system(keys))
+        {
+            let open = self.begin_step(command, None, None);
+            let why = "That shortcut belongs to the Mac, not to an app, so it does nothing from the background. Use open for an app.";
+            return Ok(self.failed(command, open, why));
+        }
 
         let start = Instant::now();
         let aim = match self.aim(command, planned).await? {
@@ -680,14 +750,33 @@ impl Run {
         self.control.check()?;
         self.actions += 1;
         self.running(open);
-        let calls = self.desk.calls(command, aim.token.as_deref(), &aim.look);
         let start = Instant::now();
-        let mut result = Ok(Answer::default());
-        for (tool, args) in calls {
-            result = self.send(tool, args).await;
-            if result.is_err() {
-                break;
+        // A page's search box gives the focus to its results, and the driver
+        // looks for it for two seconds before it says so.
+        let shy = matches!((&aim.element, command), (Some(e), Command::Type { .. })
+            if aim.look.url.is_some() && e.role == "AXComboBox");
+        let early = if shy {
+            self.send_by_place(command, &aim).await?
+        } else {
+            None
+        };
+        let mut result = match early {
+            Some(result) => result,
+            None => {
+                let calls = self.desk.calls(command, aim.token.as_deref(), &aim.look);
+                self.send_all(calls).await?
             }
+        };
+        if matches!(&result, Err(DriverError::Refused { code, .. }) if code == "target_focus_unconfirmed")
+        {
+            if let Some(again) = self.send_by_place(command, &aim).await? {
+                result = again;
+            }
+        }
+        if matches!(&result, Err(DriverError::Refused { code, .. }) if code == "type_text_incomplete")
+            && self.typed(command, &aim).await?
+        {
+            result = Ok(Answer::default());
         }
         let act = ms(start.elapsed());
         self.times.act.push(act);
@@ -723,20 +812,223 @@ impl Run {
         if self.config.mode == Mode::Drive {
             self.cursor = self.desk.cursor().await;
         }
+        let confirmed = data["effect"].as_str() == Some("confirmed");
+        let typed = if confirmed {
+            None
+        } else {
+            self.text_is_there(command, &aim).await?
+        };
         let mut open = self.running_step();
         self.landed += 1;
         open.step.ok = true;
         open.step.verdict = match data["effect"].as_str() {
-            Some("confirmed") => Verdict::Confirmed,
+            _ if confirmed || typed == Some(true) => Verdict::Confirmed,
             Some("partial") => Verdict::Partial,
             Some("suspected_noop") if !changed => Verdict::SuspectedNoop,
             _ => Verdict::Unverifiable,
         };
+        // Something that moved is not proof: a form can show an error too.
+        self.all_worked &= matches!(open.step.verdict, Verdict::Confirmed);
         self.close(open, StepStatus::Done, None);
         let moved = alive(self.desk.follow().await)?.unwrap_or(true);
+        if !changed && !moved {
+            if let Some(flow) = self.asleep(command, &aim.look).await? {
+                return Ok(flow);
+            }
+        }
         self.film();
+        if typed == Some(false) {
+            self.notes.push(format!(
+                "{}: the field does not show the text. Look whether it is there before you type again.",
+                brief(command)
+            ));
+        }
         // The rest was written for the window as it was.
-        Ok(if moved { Flow::LookAgain } else { Flow::Next })
+        Ok(if moved || typed == Some(false) {
+            Flow::LookAgain
+        } else {
+            Flow::Next
+        })
+    }
+
+    /// The driver can lose count of the letters that arrived. What the field
+    /// holds now is what counts: typing the rest again would double it.
+    async fn typed(&mut self, command: &Command, aim: &Aim) -> Result<bool, End> {
+        let (Command::Type { text, .. }, Some(mark)) = (command, aim.mark) else {
+            return Ok(false);
+        };
+        let now = alive(self.desk.look(false).await)?;
+        let Some(field) = now.as_ref().and_then(|now| now.find(mark)) else {
+            return Ok(false);
+        };
+        let was = aim.look.find(mark).and_then(|e| e.value.as_deref());
+        Ok(arrived(was, field.value.as_deref(), text))
+    }
+
+    /// A page takes keys without a word about where they went, so the field is
+    /// asked. None: it was not worth asking.
+    async fn text_is_there(&mut self, command: &Command, aim: &Aim) -> Result<Option<bool>, End> {
+        let readable = matches!(command, Command::Type { text, .. }
+            if text.chars().count() <= 100 && !text.contains(['\n', '\t']));
+        if !readable || aim.look.url.is_none() || aim.mark.is_none() {
+            return Ok(None);
+        }
+        for _ in 0..4 {
+            if self.typed(command, aim).await? {
+                return Ok(Some(true));
+            }
+            tokio::time::sleep(Duration::from_millis(60)).await;
+        }
+        Ok(Some(false))
+    }
+
+    /// A browser puts a page to sleep while its window is wholly behind
+    /// another one: a press arrives, and nothing that moves ever shows.
+    async fn page_asleep(&self, look: &Look) -> Result<bool, End> {
+        let background = self.config.mode == Mode::Background;
+        Ok(background && look.url.is_some() && alive(self.desk.covered().await)? == Some(true))
+    }
+
+    /// What the planner has to know about such a page.
+    async fn asleep_note(&self, look: &Look) -> Result<Option<String>, End> {
+        if !self.page_asleep(look).await? {
+            return Ok(None);
+        }
+        let way = if self.config.may_come_forward {
+            format!("open {} brings it into view.", quote(&look.window.app))
+        } else {
+            "Then ask the person to bring it into view.".into()
+        };
+        Ok(Some(format!(
+            "The window is wholly behind another one. A web page there can be asleep: it stays blank or does not react. {way}"
+        )))
+    }
+
+    /// A page did not react to a command.
+    async fn asleep(&mut self, command: &Command, look: &Look) -> Result<Option<Flow>, End> {
+        if !self.page_asleep(look).await? {
+            return Ok(None);
+        }
+        if self.config.may_come_forward {
+            if alive(self.desk.raise().await)?.is_none() {
+                return Ok(None);
+            }
+            self.desk.rest().await?;
+            self.notes.push(format!(
+                "{}: the page was asleep behind another window. It is in front now. Look at what the command did before you repeat it.",
+                brief(command)
+            ));
+            return Ok(Some(Flow::LookAgain));
+        }
+        self.slept += 1;
+        if self.slept > 1 {
+            let summary = "This web page only works while it can be seen, and another window covers it. Bring it into view, then ask again.";
+            return Err(End::Finished(Outcome::Question, summary.into()));
+        }
+        Ok(None)
+    }
+
+    /// Some fields never say that they have the focus: a search box that gives
+    /// it to its list of results. The driver sent nothing then, so the same
+    /// text or key goes to the same field by its place. None when that field
+    /// cannot be told for sure, and then nothing was sent.
+    async fn send_by_place(
+        &mut self,
+        command: &Command,
+        aim: &Aim,
+    ) -> Result<Option<Result<Answer, DriverError>>, End> {
+        let Some(mark) = aim.mark.filter(|_| {
+            let field = aim.element.as_ref().is_some_and(|e| takes_text(&e.role));
+            field && matches!(command, Command::Type { .. } | Command::Key { .. })
+        }) else {
+            return Ok(None);
+        };
+        // Places are those of the last picture taken.
+        let Some(look) = alive(self.desk.look(true).await)? else {
+            return Ok(None);
+        };
+        let Some(field) = aim.look.same_control(&look, mark) else {
+            return Ok(None);
+        };
+        let elsewhere = |e: &Element| e.focused && e.mark != mark && takes_text(&e.role);
+        if look.target(Some(field)) != aim.look.target(aim.element.as_ref())
+            || look.elements.iter().any(elsewhere)
+        {
+            return Ok(None);
+        }
+        // Without its picture there are no places to click.
+        if look.shot.is_none() {
+            return Ok(None);
+        }
+        let empty = field.value.as_ref().is_none_or(String::is_empty);
+        // A click moves the cursor and drops what is selected, which matters
+        // for all but Return once there is text.
+        let enter = matches!(command, Command::Key { keys } if keys.as_slice() == ["enter"]);
+        if !empty && !enter {
+            // It was used just now and nothing else says it has the focus, so
+            // the keys go there already. A selected result would take them.
+            let used = self.touched == Some((look.window.id, mark));
+            let other = look.elements.iter().any(|e| e.focused && e.mark != mark);
+            if !used || other {
+                return Ok(None);
+            }
+            let calls = self.desk.calls(command, None, &look);
+            return Ok(Some(self.send_all(calls).await?));
+        }
+        let Some((x, y)) = look.frame(field).map(Bounds::center) else {
+            return Ok(None);
+        };
+        if look.under(x, y).map(|e| e.mark) != Some(mark) {
+            return Ok(None);
+        }
+        let Some((x, y)) = look.to_picture(x, y) else {
+            return Ok(None);
+        };
+        // A click of its own: with a place in the call that types, the text
+        // does not always arrive on a web page.
+        let click = Command::Click {
+            x: x as i32,
+            y: y as i32,
+            button: Button::Left,
+            count: 1,
+        };
+        let clicked = self.send_all(self.desk.calls(&click, None, &look)).await?;
+        if clicked.is_err() {
+            return Ok(Some(clicked));
+        }
+        // The keys go where the focus is, so it has to be this field still.
+        let now = alive(self.desk.look(false).await)?;
+        let still = now.as_ref().is_some_and(|now| {
+            let same = look.same_control(now, mark);
+            now.window.id == look.window.id
+                && now.url == look.url
+                && same.is_some_and(|e| now.target(Some(e)) == look.target(Some(field)))
+                && !now.elements.iter().any(elsewhere)
+        });
+        if !still {
+            // Its own code, so that the click is not made twice.
+            return Ok(Some(Err(DriverError::Refused {
+                code: FOCUS_MOVED.into(),
+                message: String::new(),
+            })));
+        }
+        let calls = self.desk.calls(command, None, &look);
+        Ok(Some(self.send_all(calls).await?))
+    }
+
+    async fn send_all(
+        &mut self,
+        calls: Vec<(&'static str, Value)>,
+    ) -> Result<Result<Answer, DriverError>, End> {
+        let mut result = Ok(Answer::default());
+        for (tool, args) in calls {
+            self.control.check()?;
+            result = self.send(tool, args).await;
+            if result.is_err() {
+                break;
+            }
+        }
+        Ok(result)
     }
 
     /// The target, read again right before acting. The inner error says why
@@ -889,18 +1181,28 @@ impl Run {
     async fn open(&mut self, command: &Command, what: &str, seen: &Look) -> Result<Flow, End> {
         let what = what.trim();
         let mut target = Target::default();
-        let address = web_address(what);
-        let app = if address.is_some() || what.contains("://") {
+        let mut address = web_address(what);
+        let mut named = false;
+        let apps = if address.is_some() || what.contains("://") {
             None
         } else {
             match self.desk.app(what).await? {
-                Ok(app) => {
-                    target.app = Some(app.name.clone());
-                    Some(app)
+                Ok(apps) => {
+                    target.app = apps.first().map(|a| a.name.clone());
+                    Some(apps)
                 }
                 Err(why) => {
-                    let open = self.begin_step(command, None, None);
-                    return Ok(self.failed(command, open, why));
+                    let Some(site) = crate::sites::site(what) else {
+                        let open = self.begin_step(command, None, None);
+                        let flow = self.failed(command, open, why);
+                        if self.turns == 0 {
+                            self.notes.push("The task may have been spoken and misheard. If the name sounds like an app or a site you know, open that. Ask only when you cannot tell.".into());
+                        }
+                        return Ok(flow);
+                    };
+                    address = Some(site.into());
+                    named = true;
+                    None
                 }
             }
         };
@@ -911,7 +1213,7 @@ impl Run {
         if let Some(host) = address
             .as_deref()
             .and_then(host)
-            .filter(|_| class.risk == Risk::None)
+            .filter(|_| class.risk == Risk::None && !named)
         {
             // A page or a message can ask for a visit to an address of its
             // own, with what it wants to know in it.
@@ -924,7 +1226,7 @@ impl Run {
                 };
             }
         }
-        let mut open = self.begin_step(command, app.is_some().then_some(&target), class.kind);
+        let mut open = self.begin_step(command, apps.is_some().then_some(&target), class.kind);
         match safety::enforce_mode(self.config.mode, &action) {
             ModeDecision::Allow => {}
             ModeDecision::Blocked => {
@@ -940,7 +1242,7 @@ impl Run {
         if class.risk == Risk::Refuse {
             return Ok(self.not_done(command, open, &class.why));
         }
-        if app.is_none() && address.is_none() {
+        if apps.is_none() && address.is_none() {
             let why = "Only apps and web addresses can be opened.";
             return Ok(self.failed(command, open, why));
         }
@@ -953,8 +1255,8 @@ impl Run {
         self.actions += 1;
         self.running(open);
         let start = Instant::now();
-        let result = match (&app, &address) {
-            (Some(app), _) => self.desk.open_app(app).await,
+        let result = match (&apps, &address) {
+            (Some(apps), _) => self.desk.open_app(apps).await,
             (None, Some(url)) => self.desk.open_url(url).await,
             (None, None) => Ok(false),
         };
@@ -969,9 +1271,16 @@ impl Run {
                 return Ok(self.failed(command, open, driver_says(&code, &message)));
             }
         };
-        if !shown && app.is_some() {
+        if !shown && apps.is_some() {
             let open = self.running_step();
             return Ok(self.failed(command, open, "It started, but no window came up."));
+        }
+        if self.config.may_come_forward {
+            if let Some(look) = alive(self.desk.look(false).await)? {
+                if self.page_asleep(&look).await? {
+                    alive(self.desk.raise().await)?;
+                }
+            }
         }
         // A new window draws itself for a while.
         let before = alive(self.desk.thumb().await)?.flatten();
@@ -986,12 +1295,15 @@ impl Run {
         }
         let mut open = self.running_step();
         self.landed += 1;
+        // Only what came up is brought to the front at the end.
+        self.opened += u32::from(shown);
         open.step.ok = true;
         open.step.verdict = if shown {
             Verdict::Confirmed
         } else {
             Verdict::Unverifiable
         };
+        self.all_worked &= shown;
         self.close(open, StepStatus::Done, None);
         self.film();
         Ok(Flow::LookAgain)
@@ -1376,6 +1688,14 @@ impl Run {
             self.control.close_question(&id);
             self.emit(ActEvent::ConfirmClosed { id, allowed: false });
         }
+        // Someone who only asked to open something wants to see it, not to
+        // find it behind the other windows. When a model worked on more than
+        // that, the person may be typing elsewhere by now.
+        let done = matches!(end, End::Finished(Outcome::Done, _));
+        let may = self.turns == 0 || self.config.may_come_forward;
+        if done && may && self.opened > 0 && self.opened == self.landed {
+            let _ = self.desk.raise().await;
+        }
         // Something already sent may finish within a moment. After that the
         // driver goes, and the action with it.
         if let Some(mut task) = self.sending.take() {
@@ -1397,8 +1717,15 @@ impl Run {
                 shape: Shape::Clear,
             });
         }
-        let scope = self.recording.as_ref().map(|r| r.scope);
-        let video = match self.recording.take() {
+        let recording = self.recording.take().filter(|_| self.filming);
+        let scope = recording.as_ref().map(|r| r.scope);
+        if let (Some(_), End::Finished(outcome, summary)) = (&recording, &end) {
+            self.emit(ActEvent::Ending {
+                outcome: *outcome,
+                summary: summary.clone(),
+            });
+        }
+        let video = match recording {
             Some(recording) => recording.finish(&self.desk).await,
             None => None,
         };
@@ -1512,19 +1839,47 @@ fn brief(command: &Command) -> String {
 }
 
 /// The driver's reason. Its own words are for programs that use it.
+/// Did all of `text` get into a field that held `was` and holds `now`? A no is
+/// not certain: a field can keep what it holds to itself, or change it.
+fn arrived(was: Option<&str>, now: Option<&str>, text: &str) -> bool {
+    // Spaces were put in order when the field was read.
+    let letters = |s: &str| s.chars().filter(|c| !c.is_whitespace()).collect::<Vec<_>>();
+    let (was, now, text) = (
+        letters(was.unwrap_or("")),
+        letters(now.unwrap_or("")),
+        letters(text),
+    );
+    // What was there, with the text put in somewhere, and nothing else.
+    !text.is_empty()
+        && now.len() == was.len() + text.len()
+        && (0..=was.len()).any(|at| {
+            let end = at + text.len();
+            now[..at] == was[..at] && now[at..end] == text && now[end..] == was[at..]
+        })
+}
+
 fn driver_says(code: &str, message: &str) -> String {
     match code {
+        FOCUS_MOVED => "Another field took the keyboard, so nothing was typed. Look again.".into(),
+        "open_failed" => "The computer could not open it.".into(),
         "background_unavailable" | "wm_chord_unavailable" => {
             "This app does not take that in the background. It works in Drive mode.".into()
         }
         "foreground_unavailable" => "The window could not be brought to the front.".into(),
         "target_occluded" => "Another window covers that place.".into(),
+        "browser_field_needs_keystrokes" => {
+            "The address bar takes no text from the background. Use a link on the page, or open with the address.".into()
+        }
+        "type_text_incomplete" => {
+            "Only part of the text went in. Read the field and type only what is missing.".into()
+        }
+        "target_focus_unconfirmed" => "That field did not take the keyboard.".into(),
         _ => format!("The driver could not do it: {}", one_line(message, 160)),
     }
 }
 
 /// `https://...` for a web address, with or without the scheme.
-fn web_address(what: &str) -> Option<String> {
+pub(crate) fn web_address(what: &str) -> Option<String> {
     let lower = what.to_lowercase();
     if lower.starts_with("http://") || lower.starts_with("https://") {
         return host(what).map(|_| what.to_string());
@@ -1616,6 +1971,24 @@ fn label(command: &Command, target: Option<&Target>, secret: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_field_says_whether_the_text_arrived() {
+        for (was, now, text, says) in [
+            (None, Some("cats"), "cats", true),
+            (Some("a"), Some("a a"), "a", true),
+            (None, Some("two words"), "two  words ", true),
+            (None, None, "cats", false),
+            (None, Some("+49 170"), "0049170", false),
+            (Some("cats"), Some("cats"), "cats", false),
+            (Some("ab"), Some("axyb"), "xy", true),
+            // Only "lo" arrived.
+            (Some("hel"), Some("hello"), "hello", false),
+            (None, None, " ", false),
+        ] {
+            assert_eq!(arrived(was, now, text), says, "{was:?} {now:?} {text:?}");
+        }
+    }
 
     #[test]
     fn tells_an_address_from_an_app() {

@@ -167,6 +167,14 @@ impl Planner {
         }
     }
 
+    /// The same for the answer after this one: a process takes longer to
+    /// start than a window to read.
+    pub fn warm_next(&mut self) {
+        if let Planner::Cli(cli) = self {
+            cli.warm();
+        }
+    }
+
     pub fn ask(&mut self, messages: Vec<Message>) -> Reply {
         match self {
             Planner::Scripted(replies) => {

@@ -159,7 +159,11 @@ fn is_dialog(role: &str) -> bool {
     matches!(role.as_str(), "alert" | "dialog" | "sheet" | "file chooser")
 }
 
-fn takes_text(role: &str) -> bool {
+fn is_window(role: &str) -> bool {
+    matches!(role, "application" | "frame" | "window" | "AXWindow")
+}
+
+pub(crate) fn takes_text(role: &str) -> bool {
     let role = role.trim_start_matches("AX").to_lowercase();
     ["text", "entry", "edit", "search", "combo", "document"]
         .iter()
@@ -206,6 +210,13 @@ impl Look {
         let rows = data["elements"].as_array().unwrap_or(&empty);
         let labels = data["observations"].as_array().unwrap_or(&empty);
 
+        // On a Mac the address is the page's own, not the window's. The first
+        // page is the outermost: what it embeds comes after it.
+        let page = rows
+            .iter()
+            .filter(|r| r["role"].as_str() == Some("AXWebArea"))
+            .find_map(|r| text(&r["url"]));
+
         let by_index: HashMap<u64, &Value> = rows
             .iter()
             .filter_map(|r| Some((r["element_index"].as_u64()?, r)))
@@ -217,11 +228,11 @@ impl Look {
                 if parts.len() >= 32 {
                     break;
                 }
-                parts.push(format!(
-                    "{}:{}",
-                    parent["role"].as_str().unwrap_or(""),
-                    text(&parent["label"]).unwrap_or_default()
-                ));
+                let role = parent["role"].as_str().unwrap_or("");
+                // A window's title changes with what is in it ("Edited"), and
+                // its controls are still the same ones.
+                let name = text(&parent["label"]).filter(|_| !is_window(role));
+                parts.push(format!("{role}:{}", name.unwrap_or_default()));
                 at = parent["parent_index"].as_u64();
             }
             parts.reverse();
@@ -250,7 +261,12 @@ impl Look {
             .iter()
             .map(|row| {
                 let index = row["element_index"].as_u64();
-                let role = one_line(row["role"].as_str().unwrap_or(""), 60);
+                // A Mac says what kind of field it is in the subrole only.
+                let role = match row["subrole"].as_str() {
+                    Some(kind @ "AXSearchField") => kind,
+                    _ => row["role"].as_str().unwrap_or(""),
+                };
+                let role = one_line(role, 60);
                 has_dialog |= is_dialog(&role);
                 let label = text(&row["label"]);
                 let value = text(&row["value"]);
@@ -309,7 +325,7 @@ impl Look {
             Some(Shot { png, pixels })
         });
         Look {
-            url: text(&data["url"]),
+            url: text(&data["url"]).or(page),
             elements,
             texts,
             dialog,
@@ -340,13 +356,7 @@ impl Look {
             .min_by(|(_, a), (_, b)| (a.w * a.h).total_cmp(&(b.w * b.h)))
             .map(|(e, _)| e)
             // The window itself says nothing about what is at the point.
-            .filter(|e| {
-                !e.path.is_empty()
-                    || !matches!(
-                        e.role.as_str(),
-                        "application" | "frame" | "window" | "AXWindow"
-                    )
-            })
+            .filter(|e| !e.path.is_empty() || !is_window(&e.role))
     }
 
     /// What the safety gate gets to see.
@@ -429,6 +439,13 @@ impl Look {
         inside.then(|| (b.x + x * b.w / w, b.y + y * b.h / h))
     }
 
+    /// A point of the screen, in the picture. None outside the window.
+    pub fn to_picture(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let ((w, h), b) = (self.size(), self.window.bounds);
+        let inside = x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h;
+        inside.then(|| ((x - b.x) * w / b.w, (y - b.y) * h / b.h))
+    }
+
     /// Screen units per picture pixel.
     pub fn scale(&self) -> f64 {
         self.window.bounds.w / self.size().0
@@ -467,23 +484,35 @@ impl Look {
         row
     }
 
+    /// The controls that fit into one look, in tree order. When there are too
+    /// many, those in view go first: a dialog is often the last in the tree.
+    fn listed(&self) -> Vec<&Element> {
+        let b = self.window.bounds;
+        let in_view = |e: &Element| {
+            self.frame(e).is_none_or(|f| {
+                f.x < b.x + b.w && f.y < b.y + b.h && f.x + f.w > b.x && f.y + f.h > b.y
+            })
+        };
+        let mut picked: Vec<usize> = (0..self.elements.len()).collect();
+        if picked.len() > MAX_ROWS {
+            picked.sort_by_key(|&i| !in_view(&self.elements[i]));
+            picked.truncate(MAX_ROWS);
+            picked.sort_unstable();
+        }
+        picked.into_iter().map(|i| &self.elements[i]).collect()
+    }
+
     /// The controls by number, as the planner reads them.
     pub fn rows(&self) -> BTreeMap<u32, String> {
-        self.elements
-            .iter()
-            .take(MAX_ROWS)
+        self.listed()
+            .into_iter()
             .map(|e| (e.mark, self.row(e)))
             .collect()
     }
 
     /// Everything, in tree order.
     pub fn full_text(&self) -> String {
-        let mut out: Vec<String> = self
-            .elements
-            .iter()
-            .take(MAX_ROWS)
-            .map(|e| self.row(e))
-            .collect();
+        let mut out: Vec<String> = self.listed().into_iter().map(|e| self.row(e)).collect();
         if self.truncated || self.elements.len() > MAX_ROWS {
             out.push("(not the whole list: the window has more controls)".into());
         }
@@ -495,7 +524,8 @@ impl Look {
     /// Only what is different from `old`. None when most of it is, or when a
     /// full look says it better. What a cut list does not have is not gone.
     pub fn changes_since(&self, old: &Look) -> Option<String> {
-        if self.window.id != old.window.id || self.truncated || old.truncated {
+        let whole = |l: &Look| !l.truncated && l.elements.len() <= MAX_ROWS;
+        if self.window.id != old.window.id || !whole(self) || !whole(old) {
             return None;
         }
         let (was, now) = (old.rows(), self.rows());
@@ -610,6 +640,69 @@ mod tests {
             b.changes_since(&a).unwrap(),
             "now: #1 button \"Save\" at 15,15\nnew: #3 menu \"File\" at 5,15\ngone: #2"
         );
+    }
+
+    #[test]
+    fn the_address_of_a_page_is_read_from_the_page_itself() {
+        let mut page = row(0, "AXWebArea", "Shop");
+        page["url"] = json!("https://shop.example/pay");
+        let mut inside = row(1, "AXWebArea", "Ad");
+        inside["url"] = json!("https://ads.example/");
+        let l = look(&mut Marks::default(), json!([page, inside]), json!([]));
+        assert_eq!(l.url.as_deref(), Some("https://shop.example/pay"));
+        assert_eq!(l.target(None).url, l.url);
+    }
+
+    #[test]
+    fn on_a_long_page_what_is_in_view_is_listed_first() {
+        let rows: Vec<Value> = (0..400)
+            .map(|i| {
+                let mut row = row(i, "link", &format!("Link {i}"));
+                let y = if i == 399 { 60 } else { 60 + 20 * i };
+                row["frame"] = json!({"x": 110, "y": y, "w": 10, "h": 10});
+                row
+            })
+            .collect();
+        let l = look(&mut Marks::default(), json!(rows), json!([]));
+        let listed = l.rows();
+        assert_eq!(listed.len(), MAX_ROWS);
+        // The last one is a dialog's, in view.
+        assert!(listed[&400].contains("Link 399") && listed.contains_key(&1));
+        assert!(!listed.contains_key(&300));
+        assert!(l.full_text().contains("not the whole list"));
+    }
+
+    #[test]
+    fn return_in_a_macs_search_field_needs_no_yes() {
+        let risk = |subrole: Option<&str>| {
+            let mut field = row(1, "AXTextField", "ephemeral");
+            field["value"] = json!("ephemeral");
+            field["subrole"] = json!(subrole);
+            let l = look(&mut Marks::default(), json!([field]), json!([]));
+            let key = safety::Action::Key {
+                keys: "enter".into(),
+            };
+            safety::classify(&key, Some(&l.target(l.elements.first()))).risk
+        };
+        assert_eq!(risk(Some("AXSearchField")), safety::Risk::None);
+        assert_eq!(risk(None), safety::Risk::Confirm);
+    }
+
+    #[test]
+    fn a_control_keeps_its_number_when_the_window_is_renamed() {
+        let mut marks = Marks::default();
+        let mut titled = |title: &str| {
+            let mut field = row(1, "AXTextField", "Search");
+            field["parent_index"] = json!(0);
+            look(
+                &mut marks,
+                json!([row(0, "AXWindow", title), field]),
+                json!([]),
+            )
+        };
+        let (before, after) = (titled("Dictionary"), titled("serendipity"));
+        let mark = before.elements[1].mark;
+        assert!(before.same_control(&after, mark).is_some());
     }
 
     #[test]

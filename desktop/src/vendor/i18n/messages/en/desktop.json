@@ -908,7 +908,7 @@
       },
       "drive": {
         "title": "Allow Drive",
-        "subtitle": "Lets Clipy move your real mouse and type with your real keyboard. Some apps only work this way."
+        "subtitle": "Lets Clipy move your real mouse and type with your real keyboard. Some apps only work this way. It also lets a background task bring a web page to the front when the page only works in view."
       },
       "always": "Clipy asks before it sends, deletes, pays, signs in, installs, runs or closes something, or changes a system setting. No answer means no. Esc twice stops it at any time.",
       "brain": {

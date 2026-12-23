@@ -185,6 +185,12 @@ pub enum ActEvent {
         reason: PauseReason,
     },
     Resumed,
+    /// The work is over and only the video is still being saved.
+    /// `Finished` follows.
+    Ending {
+        outcome: Outcome,
+        summary: String,
+    },
     /// The last event of a run that ended by itself or was stopped.
     Finished {
         outcome: Outcome,

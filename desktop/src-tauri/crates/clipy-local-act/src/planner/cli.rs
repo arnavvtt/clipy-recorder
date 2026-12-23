@@ -251,6 +251,9 @@ fn start(program: &Path, args: &[String], dir: &Path) -> std::io::Result<Running
         // Kept out of errors: it can hold what was sent.
         .stderr(Stdio::null())
         .kill_on_drop(true);
+    // One click or one line at a time needs no long thought. Older versions
+    // do not know the variable and go on as before.
+    command.env("CLAUDE_CODE_EFFORT_LEVEL", "low");
     // The script needs the `node` that is installed beside it.
     if let Some(beside) = program.parent() {
         let rest = std::env::var_os("PATH").unwrap_or_default();

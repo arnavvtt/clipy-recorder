@@ -13,10 +13,13 @@ use crate::folder::one_line;
 use crate::instant::NOTCH;
 use crate::look::{bounds, Look, Marks, Window};
 use crate::picture::Pixels;
+use crate::sites::{plain, site};
 
 /// How long the driver may take to list a window's controls. After its own
 /// second a busy computer gets a list with the end missing.
 const READ_BUDGET: Duration = Duration::from_secs(5);
+/// The driver stops at 250 by itself, which is less than many web pages have.
+const MAX_CONTROLS: u32 = 1000;
 /// The driver's own pointer picture is a window too.
 const OVERLAY: &str = "Cua.AgentCursorOverlay";
 /// Width of the pictures that are only compared.
@@ -31,18 +34,66 @@ const FIRST_CHANGE: Duration = Duration::from_millis(300);
 const SETTLE_CAP: Duration = Duration::from_millis(1500);
 /// How long an app may take to show its window.
 const LAUNCH: Duration = Duration::from_secs(10);
+/// An app started in the background can come up without a window. Asked again,
+/// it shows one, like a click on its Dock icon does.
+const ASK_AGAIN: [Duration; 2] = [Duration::from_millis(2500), Duration::from_secs(6)];
 
 /// An installed app, as the system lists it.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct App {
     pub name: String,
-    launch_path: Option<String>,
-    bundle_id: Option<String>,
+    pub launch_path: Option<String>,
+    pub bundle_id: Option<String>,
+}
+
+/// Short names that are said for longer ones.
+const SHORT_NAMES: &[(&str, &str)] = &[
+    ("chrome", "google chrome"),
+    ("edge", "microsoft edge"),
+    ("brave", "brave browser"),
+    ("word", "microsoft word"),
+    ("excel", "microsoft excel"),
+    ("powerpoint", "microsoft powerpoint"),
+    ("teams", "microsoft teams"),
+    ("code", "visual studio code"),
+    ("vscode", "visual studio code"),
+    ("outlook", "microsoft outlook"),
+];
+
+/// Parts of the names of the apps that show web pages.
+const BROWSERS: &[&str] = &[
+    "safari",
+    "chrome",
+    "chromium",
+    "firefox",
+    "edge",
+    "brave",
+    "arc",
+    "opera",
+    "vivaldi",
+    "orion",
+    "duckduckgo",
+    "zen",
+    "dia",
+    "comet",
+    "atlas",
+    "helium",
+    "librewolf",
+    "waterfox",
+];
+
+fn is_browser(w: &Window) -> bool {
+    let app = w.app.to_lowercase();
+    app.split(|c: char| !c.is_alphanumeric())
+        .any(|word| BROWSERS.contains(&word))
+        || app == "tor browser"
 }
 
 pub(crate) struct Desk {
     pub client: Arc<Client>,
     foreground: bool,
+    /// Open through the system, not the driver.
+    system: bool,
     marks: Marks,
     /// The window worked in, and below it the ones it opened over.
     stack: Vec<Window>,
@@ -50,15 +101,26 @@ pub(crate) struct Desk {
     known: Vec<u64>,
 }
 
+/// Who starts an app or a page.
+enum Start<'a> {
+    /// The driver, and when to ask it again.
+    Driver(Value, &'a [Duration]),
+    /// The system: this app's path.
+    App(&'a App, &'a str),
+    /// The system: a web address.
+    Page(&'a str),
+}
+
 fn is_gone(e: &DriverError) -> bool {
     matches!(e, DriverError::Gone)
 }
 
 impl Desk {
-    pub fn new(client: Client, mode: Mode) -> Desk {
+    pub fn new(client: Client, mode: Mode, system: bool) -> Desk {
         Desk {
             client: Arc::new(client),
             foreground: mode == Mode::Drive,
+            system,
             marks: Marks::default(),
             stack: Vec::new(),
             known: Vec::new(),
@@ -159,6 +221,7 @@ impl Desk {
         };
         let args = json!({"pid": window.pid, "window_id": window.id,
                           "include_screenshot": picture, "tree_format": "elements",
+                          "max_elements": MAX_CONTROLS,
                           "timeout_ms": READ_BUDGET.as_millis() as u64});
         let Reply { data, image } = self.client.call("get_window_state", args).await?;
         let over = self.stack.len() > 1;
@@ -242,7 +305,8 @@ impl Desk {
     /// Finds an installed app by the name the person or the model used. The
     /// driver would run a name it does not know as a command, so it only ever
     /// gets what the system's own list says.
-    pub async fn app(&self, name: &str) -> Result<Result<App, String>, DriverError> {
+    /// Two copies of one app can be installed: all of them, best first.
+    pub async fn app(&self, name: &str) -> Result<Result<Vec<App>, String>, DriverError> {
         let reply = self.client.call("list_apps", json!({})).await?;
         let text = |v: &Value| v.as_str().map(str::to_string).filter(|s| !s.is_empty());
         let apps: Vec<App> = reply.data["apps"]
@@ -262,32 +326,117 @@ impl Desk {
     }
 
     /// Goes to the app's window, starting the app when it has none.
-    pub async fn open_app(&mut self, app: &App) -> Result<bool, DriverError> {
+    pub async fn open_app(&mut self, apps: &[App]) -> Result<bool, DriverError> {
         let windows = self.windows().await?;
-        if let Some(w) = windows.iter().find(|w| app.owns(w)) {
+        if let Some(w) = windows.iter().find(|w| apps.iter().any(|a| a.owns(w))) {
             self.stack = vec![w.clone()];
             return Ok(true);
         }
-        let by_id = cfg!(target_os = "macos") || app.launch_path.is_none();
-        let args = match (&app.bundle_id, &app.launch_path) {
-            (Some(id), _) if by_id => json!({"bundle_id": id}),
-            (_, Some(path)) => json!({"launch_path": path}),
-            _ => return Ok(false),
+        let mut problem = None;
+        for app in apps {
+            if let Some(path) = app.launch_path.as_deref().filter(|_| self.system) {
+                match self.launch(Start::App(app, path), windows.clone()).await {
+                    Ok(true) => return Ok(true),
+                    Ok(false) => {}
+                    Err(e) if is_gone(&e) => return Err(e),
+                    Err(e) => problem = Some(e),
+                }
+                continue;
+            }
+            let by_id = cfg!(target_os = "macos") || app.launch_path.is_none();
+            let args = match (&app.bundle_id, &app.launch_path) {
+                (Some(id), _) if by_id => json!({"bundle_id": id}),
+                (_, Some(path)) => json!({"launch_path": path}),
+                _ => continue,
+            };
+            match self
+                .launch(Start::Driver(args, &ASK_AGAIN), windows.clone())
+                .await
+            {
+                Err(e) if !is_gone(&e) => problem = Some(e),
+                result => return result,
+            }
+        }
+        problem.map_or(Ok(false), Err)
+    }
+
+    /// Puts the window worked in before all others and leaves it there.
+    pub async fn raise(&self) -> Result<(), DriverError> {
+        let Some(w) = self.window() else {
+            return Ok(());
         };
-        self.launch(args, windows).await
+        let args = json!({"pid": w.pid, "window_id": w.id});
+        self.client.call("bring_to_front", args).await.map(drop)
+    }
+
+    /// Is the window wholly behind another one? A web page there sleeps.
+    pub async fn covered(&self) -> Result<bool, DriverError> {
+        let windows = self.windows().await?;
+        let Some(w) = self.window() else {
+            return Ok(false);
+        };
+        let Some(own) = windows.iter().find(|o| o.id == w.id) else {
+            return Ok(false);
+        };
+        let (b, z) = (own.bounds, own.z);
+        Ok(windows.iter().any(|o| {
+            let over = o.bounds;
+            o.z > z
+                && over.x <= b.x
+                && over.y <= b.y
+                && over.x + over.w >= b.x + b.w
+                && over.y + over.h >= b.y + b.h
+        }))
     }
 
     pub async fn open_url(&mut self, url: &str) -> Result<bool, DriverError> {
         let windows = self.windows().await?;
-        self.launch(json!({"urls": [url]}), windows).await
+        // Asked again it would open the page twice.
+        let start = if self.system {
+            Start::Page(url)
+        } else {
+            Start::Driver(json!({"urls": [url]}), &[])
+        };
+        self.launch(start, windows).await
     }
 
     /// True when a window came up for it.
-    async fn launch(&mut self, args: Value, before: Vec<Window>) -> Result<bool, DriverError> {
+    async fn launch(&mut self, how: Start<'_>, before: Vec<Window>) -> Result<bool, DriverError> {
         let start = Instant::now();
         let client = Arc::clone(&self.client);
-        let reply = client.call("launch_app", args).await?;
-        let pid = reply.data["pid"].as_i64();
+        let system = match how {
+            Start::Driver(..) => None,
+            Start::App(_, what) | Start::Page(what) => Some(what),
+        };
+        if let Some(what) = system {
+            if !crate::direct::open(what, false).await {
+                return Err(DriverError::Refused {
+                    code: "open_failed".into(),
+                    message: String::new(),
+                });
+            }
+        }
+        let (args, again) = match &how {
+            Start::Driver(args, again) => (args.clone(), *again),
+            _ => (Value::Null, &[][..]),
+        };
+        // The system does not say which window it was.
+        let fits = |w: &&Window| match &how {
+            Start::Driver(..) => true,
+            Start::App(app, _) => app.owns(w),
+            Start::Page(_) => is_browser(w),
+        };
+        let cap = match &how {
+            Start::Page(_) => LAUNCH / 2,
+            _ => LAUNCH,
+        };
+        let mut pid = None;
+        if !args.is_null() {
+            let reply = client.call("launch_app", args.clone()).await?;
+            pid = reply.data["pid"].as_i64();
+        }
+        let mut again = again.iter();
+        let mut next = again.next();
         loop {
             let windows = self.windows().await?;
             let new = |w: &&Window| !before.iter().any(|b| b.id == w.id);
@@ -295,16 +444,25 @@ impl Desk {
             // A browser that was open already shows the page in its window.
             let moved = windows.iter().find(|w| {
                 let old = before.iter().find(|b| b.id == w.id);
-                old.is_some_and(|b| b.title != w.title)
+                fits(w) && old.is_some_and(|b| b.title != w.title)
             });
-            let found = own.or(windows.iter().find(new));
+            let found = own.or(windows.iter().filter(new).find(fits));
             if let Some(w) = found.or(moved.filter(|_| start.elapsed() > LAUNCH / 5)) {
                 self.stack = vec![w.clone()];
                 self.known = windows.iter().map(|w| w.id).collect();
                 return Ok(true);
             }
-            if start.elapsed() > LAUNCH {
+            if start.elapsed() > cap {
                 return Ok(false);
+            }
+            if next.is_some_and(|at| start.elapsed() > *at) {
+                next = again.next();
+                match client.call("launch_app", args.clone()).await {
+                    // It can have ended and started anew.
+                    Ok(reply) => pid = reply.data["pid"].as_i64().or(pid),
+                    Err(e) if is_gone(&e) => return Err(e),
+                    Err(_) => {}
+                }
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
@@ -326,7 +484,9 @@ impl Desk {
                 "background"
             };
             let mut args = json!({"pid": look.window.pid, "window_id": look.window.id,
-                                  "delivery_mode": mode});
+                                  "delivery_mode": mode,
+                                  // `settle` and `follow` see to that.
+                                  "post_action_wait": "none"});
             if let (Some(args), Value::Object(more)) = (args.as_object_mut(), more) {
                 args.extend(more);
             }
@@ -386,6 +546,22 @@ impl Desk {
     }
 }
 
+/// Shortcuts that macOS itself answers, whichever app is in front. Sent to
+/// one app in the background they do nothing.
+pub(crate) fn belongs_to_the_system(keys: &[String]) -> bool {
+    let mut keys: Vec<&str> = keys.iter().map(|k| driver_key(k)).collect();
+    keys.sort_unstable();
+    cfg!(target_os = "macos")
+        && matches!(
+            keys.as_slice(),
+            ["cmd", "space"]
+                | ["alt", "cmd", "space"]
+                | ["cmd", "tab"]
+                | ["cmd", "shift", "tab"]
+                | ["3" | "4" | "5", "cmd", "shift"]
+        )
+}
+
 /// Does pressing the control do what a click at this point would?
 pub(crate) fn whole_control(command: &Command, role: &str) -> bool {
     let plain = matches!(
@@ -425,35 +601,77 @@ impl App {
     }
 }
 
-fn pick_app(apps: &[App], name: &str) -> Result<App, String> {
+/// How many letters differ between two names (Levenshtein).
+fn letters_apart(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut corner = row[0];
+        row[0] = i + 1;
+        for (j, y) in b.iter().enumerate() {
+            let swap = corner + usize::from(x != *y);
+            corner = row[j + 1];
+            row[j + 1] = swap.min(corner + 1).min(row[j] + 1);
+        }
+    }
+    row[b.len()]
+}
+
+/// "editor" is in "Text Editor". Part of a word only counts at its start and
+/// when it is long enough: "open one" is not OneDrive.
+fn has_words(name: &str, want: &str) -> bool {
+    let words = |s: &str| {
+        let lower = s.to_lowercase();
+        let words = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty());
+        format!(" {} ", words.collect::<Vec<_>>().join(" "))
+    };
+    let (name, want) = (words(name), words(want));
+    let long = want.trim().chars().count() >= 4;
+    want.trim() != "" && name.contains(if long { want.trim_end() } else { &want })
+}
+
+/// The app that is meant, with its other copies. A name can be misheard by a
+/// letter or two, but only when just one app comes that close.
+pub(crate) fn pick_app(apps: &[App], name: &str) -> Result<Vec<App>, String> {
     let want = name.trim().to_lowercase();
+    let letters = plain(&want);
     if want.is_empty() {
         return Err("No app was named.".into());
     }
-    let exact = |a: &&App| {
-        a.name.to_lowercase() == want
-            || a.bundle_id
-                .as_ref()
-                .is_some_and(|b| b.to_lowercase() == want)
+    let exact = |a: &App| {
+        let id = a.bundle_id.as_deref().unwrap_or("").to_lowercase();
+        a.name.to_lowercase() == want || id == want
     };
-    if let Some(app) = apps.iter().find(exact) {
-        return Ok(app.clone());
-    }
-    let near: Vec<&App> = apps
-        .iter()
-        .filter(|a| a.name.to_lowercase().contains(&want))
-        .collect();
-    match near.as_slice() {
-        [] => Err(format!(
-            "No installed app is called {}.",
-            crate::command::quote(&one_line(name, 60))
-        )),
-        [app, rest @ ..] if rest.iter().all(|a| a.name == app.name) => Ok((*app).clone()),
-        several => {
-            let names: Vec<&str> = several.iter().take(6).map(|a| a.name.as_str()).collect();
-            Err(format!("Several apps match: {}.", names.join(", ")))
+    let slack = match letters.chars().count() {
+        0..=4 => 0,
+        5..=8 => 1,
+        _ => 2,
+    };
+    let close = |a: &App| slack > 0 && letters_apart(&plain(&a.name), &letters) <= slack;
+    let spelled = |a: &App| !letters.is_empty() && plain(&a.name) == letters;
+    let long = SHORT_NAMES.iter().find(|(short, _)| *short == letters);
+    let short = |a: &App| long.is_some_and(|(_, long)| a.name.to_lowercase() == *long);
+    let inside = |a: &App| has_words(&a.name, &want);
+    let ways: [&dyn Fn(&App) -> bool; 5] = [&exact, &spelled, &short, &inside, &close];
+    // "X" is the site, not the one app with an x in its name.
+    let sure = if site(name).is_some() { 3 } else { 5 };
+    for fits in &ways[..sure] {
+        let found: Vec<App> = apps.iter().filter(|a| fits(a)).cloned().collect();
+        let Some(first) = found.first() else {
+            continue;
+        };
+        if found.iter().all(|a| a.name == first.name) {
+            return Ok(found);
         }
+        let names: Vec<&str> = found.iter().take(6).map(|a| a.name.as_str()).collect();
+        return Err(format!("Several apps match: {}.", names.join(", ")));
     }
+    Err(format!(
+        "No installed app is called {}.",
+        crate::command::quote(&one_line(name, 60))
+    ))
 }
 
 #[cfg(test)]
@@ -475,9 +693,13 @@ mod tests {
             app("Files", "nautilus --new-window"),
             app("Text Compare", "meld"),
         ];
-        assert_eq!(pick_app(&apps, "files").unwrap().name, "Files");
-        assert_eq!(pick_app(&apps, "editor").unwrap().name, "Text Editor");
+        assert_eq!(pick_app(&apps, "files").unwrap()[0].name, "Files");
+        assert_eq!(pick_app(&apps, "editor").unwrap()[0].name, "Text Editor");
         assert!(pick_app(&apps, "text").unwrap_err().contains("Several"));
+        assert!(pick_app(&[app("OneDrive", "/a")], "one").is_err());
+        assert!(pick_app(&[app("WhatsApp", "/a")], "sapp").is_err());
+        let outlook = [app("Microsoft Outlook", "/a")];
+        assert_eq!(pick_app(&outlook, "outlook").unwrap(), outlook);
         for command in ["rm -rf ~", "nautilus", "sh", " "] {
             assert!(pick_app(&apps, command).is_err(), "{command}");
         }
@@ -486,6 +708,40 @@ mod tests {
             ..Window::default()
         };
         assert!(apps[1].owns(&w) && !apps[0].owns(&w));
+    }
+
+    #[test]
+    fn a_name_that_was_misheard_a_little_still_finds_its_app() {
+        let apps = [
+            app("ChatGPT", "/Applications/ChatGPT.app"),
+            app("ChatGPT", "/Applications/ChatGPT Classic.app"),
+            app("ChatGPT Atlas", "/Applications/ChatGPT Atlas.app"),
+            app("Calculator", "/System/Applications/Calculator.app"),
+            app("Mail", "/System/Applications/Mail.app"),
+            app("Notes", "x"),
+            app("Votes", "x"),
+        ];
+        let names = |name: &str| pick_app(&apps, name).map(|a| (a[0].name.clone(), a.len()));
+        for said in ["chat GPT", "chat GBT", "Chat-GPT", "ChatGPT"] {
+            assert_eq!(names(said), Ok(("ChatGPT".into(), 2)), "{said}");
+        }
+        assert_eq!(names("calculater"), Ok(("Calculator".into(), 1)));
+        // Short names, two that are as close, and other words are not guessed.
+        for said in ["nail", "rotes", "gallery del", "!!"] {
+            assert!(names(said).is_err(), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_shortcut_of_the_system_is_told_from_one_of_an_app() {
+        let keys = |s: &str| s.split('+').map(str::to_string).collect::<Vec<_>>();
+        let mac = cfg!(target_os = "macos");
+        assert_eq!(belongs_to_the_system(&keys("cmd+space")), mac);
+        assert_eq!(belongs_to_the_system(&keys("super+tab")), mac);
+        assert_eq!(belongs_to_the_system(&keys("shift+cmd+4")), mac);
+        for app in ["cmd+k", "cmd+shift+t", "space", "tab", "ctrl+tab"] {
+            assert!(!belongs_to_the_system(&keys(app)), "{app}");
+        }
     }
 
     #[test]

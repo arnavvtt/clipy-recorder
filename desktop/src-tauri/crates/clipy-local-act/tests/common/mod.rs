@@ -102,7 +102,8 @@ fn tool_call(dir: &Path, tool: &str, args: &Value, snapshot: &mut u32) -> Option
             };
             let content = &window["content"];
             let mut data = json!({"app_name": window["app_name"], "window_title": window["title"],
-                "window_bounds": window["bounds"], "elements": [], "observations": []});
+                "window_bounds": window["bounds"], "elements": [], "observations": [],
+                "url": content["url"]});
             if args["include_accessibility_tree"] != false {
                 *snapshot += 1;
                 let rows = content["elements"].as_array().cloned().unwrap_or_default();
@@ -141,6 +142,9 @@ fn tool_call(dir: &Path, tool: &str, args: &Value, snapshot: &mut u32) -> Option
             let session = json!({"started_at_unix_ms": now.unwrap().as_millis() as u64});
             std::fs::write(out.join("session.json"), session.to_string()).unwrap();
             std::fs::write(out.join("recording.mp4"), "the whole display").unwrap();
+            if dir.join("slow").exists() {
+                std::thread::sleep(std::time::Duration::from_millis(600));
+            }
             ok(json!({"recording": true}))
         }
         "type_text" => {
@@ -240,6 +244,11 @@ impl Screen {
     }
 
     /// Every driver call so far.
+    /// The recording takes a while to begin.
+    pub fn starts_slowly(&self) {
+        std::fs::write(self.dir.path().join("slow"), "").unwrap();
+    }
+
     pub fn calls(&self) -> Vec<(String, Value)> {
         let text = std::fs::read_to_string(self.dir.path().join("calls.jsonl")).unwrap_or_default();
         text.lines()
@@ -260,6 +269,7 @@ impl Screen {
                 "hotkey",
                 "scroll",
                 "launch_app",
+                "bring_to_front",
             ];
             acting.contains(&tool.as_str())
         });

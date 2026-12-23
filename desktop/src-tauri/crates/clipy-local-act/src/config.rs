@@ -151,6 +151,18 @@ pub struct ActConfig {
     /// The `ffmpeg` that cuts the video down to the window. None: the one on
     /// this computer. Without one, a run in a window is not recorded.
     pub ffmpeg: Option<PathBuf>,
+    /// Background: a web page that sleeps behind another window may be
+    /// brought to the front, once it did not react. The person has to have
+    /// allowed that. Off: the run says so and ends.
+    pub may_come_forward: bool,
+    /// Mac: apps and pages are opened by the system itself, which takes no
+    /// time, and a task that is only that needs no driver. Off in tests.
+    pub system_open: bool,
+}
+
+/// Can this computer do that?
+pub(crate) fn system_open(config: &ActConfig) -> bool {
+    config.system_open && cfg!(target_os = "macos")
 }
 
 impl ActConfig {
@@ -165,6 +177,8 @@ impl ActConfig {
             keep_text: false,
             focus: None,
             ffmpeg: None,
+            may_come_forward: false,
+            system_open: false,
         }
     }
 }

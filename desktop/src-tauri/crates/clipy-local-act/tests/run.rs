@@ -6,7 +6,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use clipy_local_act::{
-    start, ActEvent, AnthropicConfig, Mode, Outcome, PauseReason, RecordingScope, Shape, StepStatus,
+    prepare, start, ActEvent, AnthropicConfig, Mode, Outcome, PauseReason, RecordingScope, Shape,
+    StepStatus,
 };
 use common::{collect, control, openai, steps, window, Screen};
 use serde_json::{json, Value};
@@ -65,10 +66,7 @@ async fn types_presses_checks_and_reports() {
     ));
     let config = screen.script(
         Mode::Background,
-        &[
-            "type #1 \"Ada Lovelace\"\npress #2\ndone \"too early\"",
-            "done \"Saved Ada.\"",
-        ],
+        &["type #1 \"Ada Lovelace\"\npress #2", "done \"Saved Ada.\""],
     );
     let (handle, mut events) = start("Add Ada".into(), config);
     let seen = collect(&handle, &mut events, None).await;
@@ -844,4 +842,355 @@ async fn says_what_is_missing() {
         base_url: None,
     };
     assert!(!format!("{config:?}").contains("very-secret"));
+}
+
+/// A search box as some web pages have it: open, but the list of results has
+/// the focus, so the driver cannot make sure of the box.
+fn search_box(value: &str) -> Value {
+    let mut field = control("AXComboBox", "Search", 0);
+    field["value"] = json!(value);
+    json!({"windows": [window(5, "Browser", "Page", json!([field, control("push button", "Go", 1)]), 0)],
+           "cursor": {"x": 1, "y": 1}})
+}
+
+fn refuse(mut state: Value, tool: &str, code: &str) -> Value {
+    state["refuse"][tool] = json!(code);
+    state
+}
+
+#[tokio::test]
+async fn types_into_a_field_that_never_says_it_has_the_focus() {
+    let refused = |value: &str, tool: &str, next: Value| {
+        then(
+            refuse(search_box(value), tool, "target_focus_unconfirmed"),
+            tool,
+            next,
+        )
+    };
+    let screen = Screen::new(refused(
+        "",
+        "type_text",
+        then(
+            search_box(""),
+            "type_text",
+            refused("calc", "press_key", search_box("calc")),
+        ),
+    ));
+    let config = screen.script(
+        Mode::Background,
+        &["type #1 \"calc\"\nkey enter", "done \"Searched.\""],
+    );
+    let (handle, mut events) = start("Search for calc".into(), config);
+    let seen = collect(&handle, &mut events, Some(true)).await;
+    assert_eq!(steps(&seen), ["type done", "key done"], "{seen:#?}");
+
+    let acts = screen.acts();
+    let tools: Vec<&str> = acts.iter().map(|(tool, _)| tool.as_str()).collect();
+    let expected = [
+        "type_text",
+        "click",
+        "type_text",
+        "press_key",
+        "click",
+        "press_key",
+    ];
+    assert_eq!(tools, expected);
+    assert!(acts[0].1["element_token"].is_string());
+    // The middle of the field, in the picture's pixels, and only then.
+    assert!(acts[1].1["element_token"].is_null());
+    assert_eq!((&acts[1].1["x"], &acts[1].1["y"]), (&json!(50), &json!(10)));
+    assert_eq!(acts[1].1["delivery_mode"], "background");
+    // Return goes to the field itself, not to a result that is selected.
+    assert_eq!(acts[4].1["x"], json!(50));
+}
+
+#[tokio::test]
+async fn does_not_type_when_another_field_has_the_focus() {
+    let mut state = search_box("");
+    let mut other = control("text box", "Password hint", 2);
+    other["focused"] = json!(true);
+    let rows = &mut state["windows"][0]["content"]["elements"];
+    rows.as_array_mut().unwrap().push(other);
+    let screen = Screen::new(refuse(state, "type_text", "target_focus_unconfirmed"));
+    let config = screen.script(Mode::Background, &["type #1 \"calc\"", "ask \"Help?\""]);
+    let (handle, mut events) = start("Search for calc".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    let took = "type failed: that field did not take the keyboard.";
+    assert_eq!(steps(&seen), [took]);
+    assert_eq!(screen.acts().len(), 1);
+}
+
+fn apps(mut state: Value, apps: Value) -> Value {
+    state["apps"] = apps;
+    state
+}
+
+/// The form, and Calculator in front of it or not.
+fn desk(calculator: bool) -> Value {
+    let mut state = form(0);
+    if calculator {
+        let rows = json!([control("push button", "5", 0)]);
+        let window = window(9, "Calculator", "Calculator", rows, 0);
+        state["windows"].as_array_mut().unwrap().push(window);
+    }
+    let calculator = json!([{"name": "Calculator", "bundle_id": "com.apple.calculator",
+                             "launch_path": "/Applications/Calculator.app"}]);
+    apps(state, calculator)
+}
+
+#[tokio::test]
+async fn an_app_that_starts_without_a_window_is_asked_again_and_comes_to_the_front() {
+    let screen = Screen::new(then(
+        desk(false),
+        "launch_app",
+        then(desk(false), "launch_app", desk(true)),
+    ));
+    let config = screen.script(Mode::Background, &[]);
+    let began = Instant::now();
+    let (handle, mut events) = start("Open the calculator app.".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen), (Outcome::Done, "Done.".into()));
+    assert_eq!(steps(&seen), ["open done"]);
+    assert!(began.elapsed() < Duration::from_secs(8));
+    let acts = screen.acts();
+    let tools: Vec<&str> = acts.iter().map(|(tool, _)| tool.as_str()).collect();
+    assert_eq!(tools, ["launch_app", "launch_app", "bring_to_front"]);
+    assert_eq!(acts[2].1["window_id"], 9);
+}
+
+#[tokio::test]
+async fn an_app_opened_on_the_way_stays_in_the_background() {
+    let screen = Screen::new(then(desk(false), "launch_app", desk(true)));
+    let config = screen.script(
+        Mode::Background,
+        &["open \"Calculator\"", "press #4", "done \"Pressed 5.\""],
+    );
+    let (handle, mut events) = start("Press 5 in the calculator".into(), config);
+    let seen = collect(&handle, &mut events, Some(true)).await;
+    assert_eq!(steps(&seen), ["open done", "press done"], "{seen:#?}");
+    assert!(screen
+        .acts()
+        .iter()
+        .all(|(tool, _)| tool != "bring_to_front"));
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_shortcut_of_the_system_is_not_sent_to_an_app() {
+    let screen = Screen::new(form(0));
+    let config = screen.script(Mode::Background, &["key cmd+space", "ask \"Which app?\""]);
+    let (handle, mut events) = start("Find the thing".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert!(steps(&seen)[0].starts_with("key failed: that shortcut belongs to the mac"));
+    assert!(screen.acts().is_empty());
+}
+
+/// A web page wholly behind another app's window.
+fn covered_page() -> Value {
+    let mut state = search_box("");
+    state["windows"][0]["content"]["url"] = json!("https://example.com/");
+    let mut over = window(8, "Editor", "Draft", json!([]), 0);
+    over["pid"] = json!(78);
+    state["windows"].as_array_mut().unwrap().push(over);
+    state
+}
+
+#[tokio::test]
+async fn a_page_asleep_behind_a_window_comes_forward_only_when_that_is_allowed() {
+    let focus = clipy_local_act::WindowRef {
+        pid: 77,
+        window_id: Some(5),
+        app: None,
+        title: None,
+    };
+    let screen = Screen::new(covered_page());
+    let mut config = screen.script(Mode::Background, &["press #2", "done \"Went.\""]);
+    config.focus = Some(focus.clone());
+    config.may_come_forward = true;
+    let (handle, mut events) = start("Go there".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen), (Outcome::Done, "Went.".into()));
+    let acts = screen.acts();
+    let tools: Vec<&str> = acts.iter().map(|(tool, _)| tool.as_str()).collect();
+    assert_eq!(tools, ["click", "bring_to_front"]);
+    assert_eq!(acts[1].1["window_id"], 5);
+
+    let screen = Screen::new(covered_page());
+    let mut config = screen.script(Mode::Background, &["press #2", "key cmd+k", "key cmd+k"]);
+    config.focus = Some(focus);
+    let (handle, mut events) = start("Go there".into(), config);
+    let seen = collect(&handle, &mut events, Some(true)).await;
+    let (outcome, summary) = finished(&seen);
+    assert_eq!(outcome, Outcome::Question);
+    assert!(summary.starts_with("This web page only works while it can be seen"));
+    assert!(screen
+        .acts()
+        .iter()
+        .all(|(tool, _)| tool != "bring_to_front"));
+}
+
+#[tokio::test]
+async fn text_that_arrived_whole_is_done_whatever_the_driver_counted() {
+    let start_with = |after: &str| {
+        then(
+            refuse(search_box(""), "type_text", "type_text_incomplete"),
+            "type_text",
+            search_box(after),
+        )
+    };
+    for (after, step) in [
+        ("calculator", "type done"),
+        (
+            "calcula",
+            "type failed: only part of the text went in. read the field and type only what is missing.",
+        ),
+    ] {
+        let screen = Screen::new(start_with(after));
+        let config = screen.script(Mode::Background, &["type #1 \"calculator\"", "ask \"?\""]);
+        let (handle, mut events) = start("Search".into(), config);
+        let seen = collect(&handle, &mut events, None).await;
+        assert_eq!(steps(&seen), [step]);
+        assert_eq!(screen.acts().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn going_to_the_app_of_a_page_that_sleeps_brings_it_forward() {
+    let state = apps(
+        covered_page(),
+        json!([{"name": "Browser", "bundle_id": "b", "launch_path": "/Applications/Browser.app"}]),
+    );
+    let screen = Screen::new(state);
+    let mut config = screen.script(
+        Mode::Background,
+        &["open \"Browser\"\nwait 1", "ask \"What now?\""],
+    );
+    config.may_come_forward = true;
+    let (handle, mut events) = start("Read the page".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(steps(&seen), ["open done"]);
+    let acts = screen.acts();
+    assert_eq!((acts.len(), acts[0].0.as_str()), (1, "bring_to_front"));
+}
+
+#[tokio::test]
+async fn a_key_for_a_field_never_reaches_a_selected_result() {
+    for selected in [false, true] {
+        let mut full = search_box("report");
+        full["windows"][0]["content"]["elements"][1]["focused"] = json!(selected);
+        let screen = Screen::new(then(
+            search_box(""),
+            "type_text",
+            then(
+                refuse(full.clone(), "press_key", "target_focus_unconfirmed"),
+                "press_key",
+                full,
+            ),
+        ));
+        let config = screen.script(
+            Mode::Background,
+            &["type #1 \"report\"\nkey delete", "ask \"?\""],
+        );
+        let (handle, mut events) = start("Clear it".into(), config);
+        let seen = collect(&handle, &mut events, Some(true)).await;
+        let keys: Vec<Value> = screen
+            .acts()
+            .into_iter()
+            .filter(|(tool, _)| tool == "press_key")
+            .map(|(_, args)| args)
+            .collect();
+        if selected {
+            assert_eq!(keys.len(), 1, "{:?}", steps(&seen));
+        } else {
+            assert_eq!(keys.len(), 2, "{:?}", steps(&seen));
+            assert!(keys[1]["x"].is_null());
+        }
+    }
+}
+
+#[tokio::test]
+async fn an_app_a_model_opened_and_read_does_not_jump_to_the_front() {
+    for allowed in [false, true] {
+        let screen = Screen::new(then(desk(false), "launch_app", desk(true)));
+        let mut config = screen.script(
+            Mode::Background,
+            &["open \"Calculator\"", "done \"It shows 5.\""],
+        );
+        config.may_come_forward = allowed;
+        let (handle, mut events) =
+            start("Open Calculator and tell me what it shows".into(), config);
+        let seen = collect(&handle, &mut events, None).await;
+        assert_eq!(finished(&seen).0, Outcome::Done);
+        let raised = screen
+            .acts()
+            .iter()
+            .any(|(tool, _)| tool == "bring_to_front");
+        assert_eq!(raised, allowed);
+    }
+}
+
+#[tokio::test]
+async fn done_counts_with_the_commands_only_when_they_are_known_to_have_worked() {
+    // A window that changed is not proof: it can be an error that shows up.
+    let kinds = [
+        ("type_text", "type #1 \"Ada\"", "Saved."),
+        ("click", "press #2", "Checked."),
+    ];
+    for (tool, command, summary) in kinds {
+        let screen = Screen::new(then(form(0), tool, form(60)));
+        let first = format!("{command}\ndone \"Saved.\"");
+        let config = screen.script(Mode::Background, &[&first, "done \"Checked.\""]);
+        // Ready before the task is known, as when it is spoken.
+        let (handle, mut events) = prepare(config.clone()).start("Save the form".into(), config);
+        let seen = collect(&handle, &mut events, None).await;
+        assert_eq!(finished(&seen), (Outcome::Done, summary.into()));
+        let ending = seen
+            .iter()
+            .position(|e| matches!(e, ActEvent::Ending { .. }));
+        assert_eq!(ending, Some(seen.len() - 2));
+    }
+}
+
+#[tokio::test]
+async fn a_stop_while_the_recording_begins_leaves_no_video_of_the_display() {
+    let screen = Screen::new(form(0));
+    screen.starts_slowly();
+    let config = screen.script(Mode::Background, &["press #2"]);
+    let runs = config.runs_dir.clone();
+    let (handle, mut events) = start("Save the form".into(), config);
+    let begun = |tool: &str| screen.calls().iter().any(|(t, _)| t == tool);
+    while !begun("start_recording") {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    handle.stop();
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen).0, Outcome::Stopped);
+    assert!(begun("stop_recording"));
+    for run in std::fs::read_dir(runs).unwrap().flatten() {
+        assert!(!run.path().join(".recording").exists());
+    }
+}
+
+#[tokio::test]
+async fn a_task_the_model_takes_over_is_recorded() {
+    // "Open Nowhere" needs no model until there is no such app.
+    let screen = Screen::new(form(0));
+    let config = screen.script(Mode::Background, &["press #2", "done \"ok\""]);
+    let (handle, mut events) = start("Open Nowhere".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert!(matches!(
+        seen.last(),
+        Some(ActEvent::Finished { video: Some(_), .. })
+    ));
+}
+
+#[tokio::test]
+async fn what_was_prepared_for_another_mode_is_not_used() {
+    let screen = Screen::new(form(0));
+    let ready = screen.script(Mode::Drive, &["press #2"]);
+    let wanted = screen.script(Mode::Preview, &["press #2"]);
+    let (handle, mut events) = prepare(ready).start("Save the form".into(), wanted);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(steps(&seen), ["press planned"]);
+    assert!(screen.acts().is_empty());
 }

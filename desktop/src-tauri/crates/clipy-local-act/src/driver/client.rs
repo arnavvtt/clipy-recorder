@@ -27,6 +27,7 @@ const TOOLS: &[&str] = &[
     "get_screen_size",
     "get_cursor_position",
     "launch_app",
+    "bring_to_front",
     "click",
     "drag",
     "type_text",

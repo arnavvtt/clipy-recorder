@@ -176,16 +176,64 @@ pub(crate) fn ready_to_listen(app: &AppHandle) -> Result<(), String> {
     check(app).map(|_| ())
 }
 
+/// The Do key listens now. The driver and the model start while the person
+/// still talks.
+fn prepare_to_run(app: &AppHandle) {
+    if let Ok(ready) = check(app) {
+        prepare(ready, crate::clipboard_history::frontmost_target());
+    }
+}
+
+/// Everything up and waiting for the task that is being said or typed.
+static PREPARED: Mutex<Option<clipy_local_act::Prepared>> = parking_lot::const_mutex(None);
+
+fn prepare(ready: Ready, target: Option<PasteTarget>) {
+    if made_up() {
+        return;
+    }
+    let prepared = clipy_local_act::prepare(run_config(ready.stored, ready.planner, target));
+    *PREPARED.lock() = Some(prepared);
+}
+
+/// There was no task after all.
+pub(crate) fn drop_prepared() {
+    *PREPARED.lock() = None;
+}
+
+fn run_config(
+    stored: Stored,
+    planner: clipy_local_act::PlannerConfig,
+    target: Option<PasteTarget>,
+) -> ActConfig {
+    let mut config = ActConfig::new(stored.effective_mode(), planner);
+    config.record = !stored.skip_recording;
+    config.may_come_forward = stored.drive_allowed;
+    config.system_open = !made_up();
+    // The made-up run brings its own window, with a name for the card.
+    config.focus = target
+        .filter(|_| !made_up())
+        .and_then(crate::clipboard_history::target_ids)
+        .map(|(pid, window_id)| WindowRef {
+            pid,
+            window_id,
+            app: None,
+            title: None,
+        });
+    config
+}
+
 /// The words of a Do take.
 pub(crate) fn run_spoken(app: &AppHandle, words: String) {
     // The companion never takes the keyboard, so the app in front is still
     // the one the person was looking at.
     let target = crate::clipboard_history::frontmost_target();
-    // Shown at once: the take's own state ends as this returns.
+    // Shown at once: the take's own state ends as this returns, and what was
+    // prepared for it with it.
     overlay::set(app, Some(first_ui(app, &words)));
+    let prepared = PREPARED.lock().take();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        if let Err(message) = begin(&app, words, target).await {
+        if let Err(message) = begin(&app, words, target, prepared).await {
             overlay::set(&app, None);
             notify(&app, &message);
         }
@@ -216,7 +264,12 @@ impl Drop for Starting {
     }
 }
 
-async fn begin(app: &AppHandle, task: String, target: Option<PasteTarget>) -> Result<(), String> {
+async fn begin(
+    app: &AppHandle,
+    task: String,
+    target: Option<PasteTarget>,
+    prepared: Option<clipy_local_act::Prepared>,
+) -> Result<(), String> {
     let task: String = task.trim().chars().take(MAX_TASK_CHARS).collect();
     if task.is_empty() {
         return Err(t("notifications.doNoWords"));
@@ -237,20 +290,12 @@ async fn begin(app: &AppHandle, task: String, target: Option<PasteTarget>) -> Re
         return Err(t("errors.doNoStopKey"));
     }
 
-    let mut config = ActConfig::new(mode, ready.planner);
-    config.record = !ready.stored.skip_recording;
-    // The made-up run brings its own window, with a name for the card.
-    config.focus = target
-        .filter(|_| !made_up())
-        .and_then(crate::clipboard_history::target_ids)
-        .map(|(pid, window_id)| WindowRef {
-            pid,
-            window_id,
-            app: None,
-            title: None,
-        });
+    let config = run_config(ready.stored, ready.planner, target);
     tracing::info!(mode = mode.id(), record = config.record, "Do: a run starts");
-    let (handle, mut events) = clipy_local_act::start(task.clone(), config);
+    let (handle, mut events) = match prepared {
+        Some(prepared) => prepared.start(task.clone(), config),
+        None => clipy_local_act::start(task.clone(), config),
+    };
     *RUN.lock() = Some(Run {
         id,
         handle,
@@ -476,6 +521,15 @@ impl Shown {
                     ui.card = None;
                 });
             }
+            // Said at once. The video follows with `Finished`.
+            ActEvent::Ending { outcome, summary } => {
+                let (phase, how) = ended_as(outcome);
+                overlay::clear_marks(&self.app);
+                self.show(|ui| {
+                    ui.phase = phase;
+                    ui.card = Some(self.ended_card(how, summary, false));
+                });
+            }
             ActEvent::Finished {
                 outcome,
                 summary,
@@ -483,12 +537,7 @@ impl Shown {
                 video,
                 ..
             } => {
-                let (phase, how) = match outcome {
-                    Outcome::Done => (Phase::Done, "done"),
-                    Outcome::Question => (Phase::Paused, "question"),
-                    Outcome::Limit => (Phase::Stopped, "limit"),
-                    Outcome::Stopped => (Phase::Stopped, "stopped"),
-                };
+                let (phase, how) = ended_as(outcome);
                 self.end(phase, how, summary, Some(run_dir), video);
             }
             ActEvent::Failed { message, run_dir } => {
@@ -544,6 +593,16 @@ impl Shown {
         });
     }
 
+    fn ended_card(&self, how: &'static str, summary: String, recording: bool) -> Card {
+        Card::Ended {
+            how,
+            summary,
+            steps: self.steps.values().cloned().collect(),
+            recording,
+            guide: self.mode == Mode::Guide && how == "done",
+        }
+    }
+
     fn end(
         &mut self,
         phase: Phase,
@@ -573,13 +632,7 @@ impl Shown {
         let recording = video.is_some();
         self.show(|ui| {
             ui.phase = phase;
-            ui.card = Some(Card::Ended {
-                how,
-                summary: summary.clone(),
-                steps: self.steps.values().cloned().collect(),
-                recording,
-                guide: self.mode == Mode::Guide && how == "done",
-            });
+            ui.card = Some(self.ended_card(how, summary.clone(), recording));
         });
         // Never the summary: it can quote the screen, and a notification can
         // show on a locked one. Stopping it by hand needs no news.
@@ -608,6 +661,15 @@ impl Shown {
                 ended.recording = imported.ok();
             }
         });
+    }
+}
+
+fn ended_as(outcome: Outcome) -> (Phase, &'static str) {
+    match outcome {
+        Outcome::Done => (Phase::Done, "done"),
+        Outcome::Question => (Phase::Paused, "question"),
+        Outcome::Limit => (Phase::Stopped, "limit"),
+        Outcome::Stopped => (Phase::Stopped, "stopped"),
     }
 }
 
@@ -988,10 +1050,12 @@ pub(crate) fn open_box_from_menu<R: tauri::Runtime>(app: &AppHandle<R>) {
 }
 
 async fn open_box(app: &AppHandle) -> Result<(), String> {
-    check(app)?;
+    let ready = check(app)?;
     // Read before the box takes the keyboard. On Linux the menu itself may
     // still have it for a moment.
-    *BOX_TARGET.lock() = crate::clipboard_history::frontmost_target();
+    let target = crate::clipboard_history::frontmost_target();
+    prepare(ready, target);
+    *BOX_TARGET.lock() = target;
     if app.get_webview_window(BOX).is_none() {
         let window = WebviewWindowBuilder::new(app, BOX, WebviewUrl::App("index.html#act-box".into()))
             .title(t("windowTitles.do"))
@@ -1012,6 +1076,7 @@ async fn open_box(app: &AppHandle) -> Result<(), String> {
         window.on_window_event(move |event| {
             if let WindowEvent::Focused(false) = event {
                 let _ = handle.hide();
+                drop_prepared();
             }
         });
         #[cfg(target_os = "macos")]
@@ -1027,6 +1092,7 @@ async fn open_box(app: &AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub async fn act_close_box(app: AppHandle) {
+    drop_prepared();
     let target = BOX_TARGET.lock().take();
     if let Some(target) = target {
         crate::clipboard_history::activate_target(target);
@@ -1043,6 +1109,8 @@ pub async fn act_run_typed(app: AppHandle, task: String) -> Result<(), String> {
         return Ok(());
     }
     check(&app)?;
+    // Before the box loses the keyboard, which lets go of it.
+    let prepared = PREPARED.lock().take();
     let target = BOX_TARGET.lock().take();
     // Its app first: Windows only lets the app in front give the front away.
     if let Some(target) = target {
@@ -1051,7 +1119,7 @@ pub async fn act_run_typed(app: AppHandle, task: String) -> Result<(), String> {
     if let Some(window) = app.get_webview_window(BOX) {
         let _ = window.hide();
     }
-    let started = begin(&app, task, target).await;
+    let started = begin(&app, task, target, prepared).await;
     if let Err(message) = &started {
         overlay::set(&app, None);
         notify(&app, message);
