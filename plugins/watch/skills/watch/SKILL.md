@@ -44,16 +44,35 @@ clipy context import '<url>' --json
 ```
 
 No Clipy account and no login. YouTube captions and Loom transcripts are
-fetched on this machine, and nothing is sent to Clipy. Do not add `--sync`
-unless the user asks to save the video to their Clipy library: `--sync` needs
-a Clipy account and saves the transcript, the AREC document and the selected
-frames (never the video itself) to their private Clipy library.
+fetched on this machine, and nothing is sent to Clipy. The import also looks
+at the video: for a video up to an hour long it downloads a copy (720p at
+most, with its sound), finds the moments where the picture changes and the
+moments where the speaker points at the screen, and saves a screenshot of each
+under `frames/`. The copy stays in the same folder as `video.mp4` so the user
+can watch it; tell them where it is. This needs ffmpeg. If
+ffmpeg is missing or the download fails, the import still succeeds with the
+transcript, and `warnings` in the JSON says what was missed and gives the
+command to run (`remediation`).
+
+Do not add `--sync` unless the user asks to save the video to their Clipy
+library: `--sync` needs a Clipy account and saves the transcript, the AREC
+document and the selected frames (never the video itself) to their private
+Clipy library.
 
 Useful flags, only when they apply:
 
 - `--language <code>` picks a caption language, for example `--language es`.
 - `--transcript <file.vtt|file.srt|transcript.json>` uses captions the user
   already has.
+- `--frame-at 1:30,4:05` also saves a screenshot at times the user names.
+- `--frames` saves screenshots for a video over an hour long, which gets the
+  transcript only by default because it is a large download. Ask the user
+  first.
+- `--no-frames` skips the download when the user only wants what was said.
+- `--no-keep-video` deletes the downloaded video once the screenshots are
+  saved, when the user does not want it on disk.
+- `--max-frames <n>` sets how many screenshots to pick (the default is 4, plus
+  one for each minute of video, up to 24).
 
 ### An X (Twitter) post
 
@@ -129,8 +148,9 @@ that provider under its terms; the default uses neither.)
 
 With `--json` the command prints one JSON object.
 
-- A URL import prints `contextPath`, the full path of `recording.arec`, and
-  `bundlePath`, its folder.
+- A URL import prints `contextPath`, the full path of `recording.arec`,
+  `bundlePath`, its folder, `frames`, how many screenshots it saved under
+  `frames/` in that folder, and `video`, the path of the saved video.
 - A `--local` file import and an X post print `arec`, the full path of
   `recording.arec`, and `dir`, its folder, which also holds the screenshots
   under `frames/`. For an X post, `source` names the post's `url`, its
@@ -142,7 +162,10 @@ With `--json` the command prints one JSON object.
 
 Read `recording.arec` with the Read tool. It is Markdown. When the question is
 about something on screen and the AREC lists key moments with frames, read the
-frame images it names. Check `warnings` in the JSON: a transcript gap or a
+frame images it names. For a YouTube or Loom link each frame sits in the
+transcript at its timestamp, with the reason it was picked; the frames are
+samples, so when the answer depends on a moment that has none, run the import
+again with `--frame-at <time>`: it reuses the saved video and adds that frame. Check `warnings` in the JSON: a transcript gap or a
 missing piece is reported there. A `--local` import or an X post still
 succeeds when the speech model is missing: `transcript.engine` is `failed`, `warnings` names the
 model, and the AREC has screenshots but no transcript. Tell the user, offer

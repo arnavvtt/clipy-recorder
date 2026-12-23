@@ -41,7 +41,9 @@ is public domain (CC0); read it at [arecformat.org](https://arecformat.org).
 ## Privacy
 
 No Clipy account and no login. YouTube captions and Loom transcripts are fetched
-on your machine; a `--local` file import transcribes on your machine with an
+on your machine. To take the screenshots for a YouTube or Loom link, a copy of
+the video (720p at most, with its sound) is downloaded to your machine and cut
+there with ffmpeg; it stays in the import's folder so you can watch it. A `--local` file import transcribes on your machine with an
 on-device model, and so does an X post, whose video is downloaded to your
 machine from X's public embed service with no X account. Nothing is uploaded to Clipy unless you add `--sync` (which
 needs an account).

@@ -37,9 +37,12 @@ clipy context import ./demo.mov --local                        # a file on your 
 
 Each import writes a folder and Claude reads `recording.arec` in it:
 
-- A YouTube or Loom link gives a `clipy-context-<id>` folder in the current
+- A YouTube or Loom link gives a folder named after the video in the current
   directory, with `recording.arec` (the same bytes as `recording.md`),
-  `transcript.json` and `manifest.json`.
+  `transcript.json`, `manifest.json`, a screenshot of each picked moment in
+  `frames/`, and the video itself as `video.mp4` so you can watch it. The moments are where the picture changes and where the speaker
+  points at the screen, found on your machine with ffmpeg. A video over an
+  hour long gets the transcript only, unless you ask for its frames.
 - A `--local` file import gives a folder under `~/clipy/recordings/` with
   `recording.arec`, a copy of the video, `transcript.json`, `moments.json` and
   a screenshot of each key moment in `frames/`.
@@ -60,10 +63,32 @@ clipy models download english-fast   # about 104 MB
 clipy speech install                 # about 35 MB
 ```
 
+## What it costs in tokens
+
+Measured in Claude Code on a YouTube video 7 minutes 42 seconds long, with
+1,305 spoken words:
+
+| What Claude reads | Tokens |
+|---|---|
+| `recording.arec` with the full transcript | about 3,900 |
+| Each 720p frame | about 1,360 |
+| The document plus 10 frames | about 18,200 |
+
+That is about 2,400 tokens for each minute of video with frames, and about 500
+with the words alone. One frame for every second of the same video would be
+462 frames, about 630,000 tokens before any transcript. `--max-frames <n>`
+sets how many frames an import picks, and `--no-frames` keeps it to the words.
+
 ## Privacy
 
 - YouTube captions and Loom transcripts are fetched on your machine. No Clipy
   account and no login.
+- To take the screenshots for a YouTube or Loom link, a copy of the video
+  (720p at most, with its sound) is downloaded from YouTube or Loom to your
+  machine and scanned and cut there with ffmpeg. The copy and the screenshots
+  stay in the folder the import wrote. Nothing is sent to Clipy.
+  `--no-keep-video` deletes the copy once the screenshots are cut, and
+  `--no-frames` skips the download.
 - `--local` transcribes on your machine with an on-device model. Nothing is
   uploaded to Clipy.
 - An X post is read from X's public embed service (`cdn.syndication.twimg.com`)
@@ -79,7 +104,11 @@ clipy speech install                 # about 35 MB
 - What the plugin downloads, and from where: when the Clipy CLI is not
   installed, `npx -y @clipy/cli@0.24.0` fetches that exact version from the
   npm registry. The first YouTube or Loom import fetches Clipy's own copy of
-  yt-dlp from yt-dlp's GitHub releases into `~/.clipy/bin`. The first `--local`
+  yt-dlp from yt-dlp's GitHub releases into `~/.clipy/bin`. Screenshots need
+  ffmpeg: on Linux, when it is not installed, a static build is fetched from
+  johnvansickle.com into `~/.clipy/bin`; on macOS and Windows you install it
+  yourself (`brew install ffmpeg`, `winget install Gyan.FFmpeg`), and until
+  then a link import gives the transcript only. The first `--local`
   import asks before it downloads the speech model (GitHub or Hugging Face,
   from the sherpa-onnx project) and the engine that runs it.
 
