@@ -55,6 +55,7 @@
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use anyhow::{anyhow, Context, Result};
@@ -164,6 +165,31 @@ static LAST_RESULT: Mutex<Option<serde_json::Value>> = Mutex::new(None);
 /// clear "stopped from the app" error instead of a bare "no session". One-shot.
 static EXTERNAL_STOP: Mutex<Option<String>> = Mutex::new(None);
 static COMMAND_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// An agent's `start` is under way and its [`SESSION`] does not exist yet.
+static STARTING: AtomicBool = AtomicBool::new(false);
+
+/// Sets [`STARTING`] until dropped, so no early return leaves it set.
+struct Starting;
+
+impl Starting {
+    fn begin() -> Self {
+        STARTING.store(true, Ordering::SeqCst);
+        Self
+    }
+}
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        STARTING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Whether the take that is starting or running is an agent's. The popover
+/// is not brought back after one: that would take the focus from the person
+/// while the agent works in the background.
+pub(crate) fn take_in_progress() -> bool {
+    STARTING.load(Ordering::SeqCst) || SESSION.lock().is_some()
+}
 
 /// Drop the active agent session if it belongs to `recording_id`. Called by the
 /// recording controller from stop/cancel paths so the watchdog or a later
@@ -810,6 +836,7 @@ async fn cmd_start(app: &AppHandle, req: BridgeRequest) -> String {
     // the agent asked for a Local take, no countdown: the agent wants frames
     // now, not a 3-2-1 overlay.
     let audio = agent_audio_options(req.audio.as_ref());
+    let _starting = Starting::begin();
     let recording_id = match rec
         .start(
             app,
@@ -1284,6 +1311,15 @@ async fn ensure_consent(app: &AppHandle) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agents_take_is_known_while_it_is_starting() {
+        assert!(!take_in_progress());
+        let starting = Starting::begin();
+        assert!(take_in_progress());
+        drop(starting);
+        assert!(!take_in_progress());
+    }
 
     #[cfg(unix)]
     #[tokio::test]

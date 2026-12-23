@@ -1112,7 +1112,10 @@ fn init_main_window_recording_visibility(app: tauri::AppHandle) {
             if !hidden_by_us.swap(true, Ordering::SeqCst) {
                 // A talk take works like dictation: it never brings the
                 // popover back, so the paste lands where the user was typing.
-                let restore = window.is_visible().unwrap_or(false) && !talk::take_in_progress();
+                // Nor does an agent's take, which runs behind the user's work.
+                let restore = window.is_visible().unwrap_or(false)
+                    && !talk::take_in_progress()
+                    && !agent_bridge::take_in_progress();
                 was_visible.store(restore, Ordering::SeqCst);
             }
             if window.is_visible().unwrap_or(false) {
