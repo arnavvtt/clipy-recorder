@@ -1051,7 +1051,7 @@ fn key_allowed_here(key: TalkKey, kind: TalkKind) -> Result<(), String> {
             Err(unsupported_key_message())
         };
     }
-    Err("Talk to your agent is not available on this platform".into())
+    Err("Clipy Talk and Clipy Show are not available on this platform".into())
 }
 
 /// Settings → Shortcuts: waits for the next key pressed on its own and saves
@@ -1113,7 +1113,7 @@ pub async fn capture_talk_key(
     #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
     {
         let _ = (app, kind, in_use);
-        Err("Talk to your agent is not available on this platform".into())
+        Err("Clipy Talk and Clipy Show are not available on this platform".into())
     }
 }
 

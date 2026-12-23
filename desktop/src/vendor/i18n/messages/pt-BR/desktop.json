@@ -71,23 +71,23 @@
       "clipboardCopiedOnly": "Copiado. O Clipy não conseguiu colar para você, então pressione {key}.",
       "linkCopied": "Link do vídeo pronto e copiado para a área de transferência.",
       "linkReady": "O link do seu vídeo está pronto.",
-      "talkTitle": "Fale com seu agente",
+      "talkTitle": "Clipy Talk e Clipy Show",
       "talkStartFailed": "O Clipy não conseguiu começar a gravar: {reason}",
       "talkStopFailed": "O Clipy não conseguiu terminar esta gravação. Ela fica em Gravações locais.",
-      "talkEndingSoon": "Ainda gravando. Esta gravação para sozinha em 30 segundos. Toque na sua tecla de fala para terminar agora.",
-      "dictateEndingSoon": "Ainda ouvindo. Este ditado para sozinho em 30 segundos. Toque na sua tecla de ditado para terminar agora.",
+      "talkEndingSoon": "Ainda gravando. Esta gravação para sozinha em 30 segundos. Toque na sua tecla do Clipy Show para terminar agora.",
+      "dictateEndingSoon": "Ainda ouvindo. Este ditado para sozinho em 30 segundos. Toque na sua tecla do Clipy Talk para terminar agora.",
       "talkNoWords": "Nenhuma fala foi ouvida, então nada foi colado. A gravação fica em Gravações locais.",
       "talkCopiedOnly": "Copiado. Pressione ⌘V para colar. Ative o Clipy em Ajustes do Sistema, Privacidade e Segurança, Acessibilidade para colar automaticamente.",
       "dictateNoWords": "Nenhuma fala foi ouvida, então nada foi colado.",
       "dictateStartFailed": "O Clipy não conseguiu começar o ditado: {reason}",
       "dictateFailed": "O Clipy não conseguiu transformar este ditado em texto, então nada foi colado.",
       "dictateInterrupted": "O ditado parou porque uma gravação começou. Nada foi colado.",
-      "dictateNeedsModelWindows": "O Ditado transforma suas palavras em texto neste PC. Baixe o modelo de transcrição em Configurações do Clipy, Transcrição e segure a tecla de novo.",
+      "dictateNeedsModelWindows": "O Clipy Talk transforma suas palavras em texto neste PC. Baixe o modelo de transcrição em Configurações do Clipy, Transcrição e segure a tecla de novo.",
       "talkCopiedOnlyWindows": "Copiado. Pressione Ctrl+V para colar.",
       "talkCopiedWhileRecording": "Copiado. Pressione Ctrl+V para colar. Suas palavras não aparecem na tela enquanto você grava e ficam guardadas no Clipy, em Transcribe.",
       "talkKeptWhileRecording": "Suas palavras não aparecem na tela enquanto você grava. Elas ficam guardadas no Clipy, em Transcribe.",
       "clipboardClosedWhileRecording": "O histórico da área de transferência fica fechado enquanto você grava, para que o que você copiou fique fora da gravação.",
-      "dictateNeedsModelLinux": "O Ditado transforma suas palavras em texto neste computador. Baixe um modelo de transcrição em Configurações do Clipy, Transcrição e segure a tecla de novo.",
+      "dictateNeedsModelLinux": "O Clipy Talk transforma suas palavras em texto neste computador. Baixe um modelo de transcrição em Configurações do Clipy, Transcrição e segure a tecla de novo.",
       "updateReady": "O Clipy {version} foi baixado. Ele é instalado quando você fecha o Clipy, ou escolha Reiniciar para concluir a atualização no menu do Clipy.",
       "updateReadyRestart": "O Clipy {version} foi baixado. Para instalar, escolha Reiniciar para concluir a atualização no menu do Clipy.",
       "doDone": "Sua tarefa está pronta. Veja o que o Clipy fez no cartão na sua tela.",
@@ -192,7 +192,7 @@
       "localUploadCancelled": "Envio cancelado.",
       "localUploadFailed": "O envio não terminou. Verifique sua conexão e tente de novo.",
       "advancedDuringRecording": "Termine ou cancele a gravação primeiro. As configurações avançadas valem a partir da próxima gravação.",
-      "doKeyInUse": "Mostrar, Ditar ou o Do já usa essa tecla. Escolha outra tecla ou remova-a lá primeiro.",
+      "doKeyInUse": "O Clipy Show, o Clipy Talk ou o Do já usa essa tecla. Escolha outra tecla ou remova-a lá primeiro.",
       "doUnsupported": "O Do precisa de uma sessão X11 no Linux. No Wayland, os apps não conseguem ver o Esc fora da própria janela, então nada poderia parar uma tarefa.",
       "doOff": "O Do está desativado. Ative-o em Configurações do Clipy, Do.",
       "doRunning": "O Clipy já está fazendo uma tarefa. Pressione Esc duas vezes para pará-la primeiro.",
@@ -210,7 +210,7 @@
       "doNoRecording": "Esta tarefa não tem gravação na sua biblioteca.",
       "talkComboInUse": "O Clipy já usa essa combinação. Escolha outra ou remova-a lá primeiro.",
       "talkComboTypes": "Shift com uma letra ou um número digita. Adicione Control, Option, Command ou Alt, ou use Shift com F1 a F20.",
-      "talkComboPoints": "Segurar Control aponta para as coisas enquanto você mostra. Para Mostrar, escolha uma combinação sem Control.",
+      "talkComboPoints": "Segurar Control aponta para as coisas enquanto você mostra. Para o Clipy Show, escolha uma combinação sem Control.",
       "talkComboTaken": "Outro app já usa essa combinação. Escolha outra.",
       "shortcutsBusy": "Termine de falar e depois restaure os atalhos."
     },
@@ -233,7 +233,7 @@
       "busy": {
         "recording": "Há uma gravação em andamento. Pare-a antes de começar do zero.",
         "upload": "Um envio ainda está terminando. Tente de novo em instantes.",
-        "talkTake": "Uma captura do Talk está em andamento. Termine-a antes de começar do zero.",
+        "talkTake": "O Clipy Talk ou o Clipy Show está em andamento. Termine antes de começar do zero.",
         "processing": "O Clipy ainda está processando uma gravação. Tente de novo em instantes.",
         "modelDownload": "Um modelo de fala está sendo baixado. Espere terminar ou cancele o download primeiro."
       },
@@ -514,7 +514,7 @@
     },
     "showTab": {
       "intro": "Algumas coisas são mais fáceis de mostrar do que de digitar. Segure uma tecla, fale e aponte na tela. Seu agente de IA recebe suas palavras e uma gravação do que você mostrou.",
-      "lesson": "Como funciona o Mostrar",
+      "lesson": "Como funciona o Clipy Show",
       "step": "Etapa {number}: {title}",
       "pause": "Pausar",
       "play": "Reproduzir",
@@ -544,7 +544,7 @@
       "changeKeys": "Quer outras teclas?",
       "changeKeysHint": "Escolha uma tecla fácil de segurar enquanto você fala.",
       "openShortcuts": "Abrir Atalhos",
-      "unsupported": "O Mostrar precisa de uma sessão X11. Escolha uma ao entrar no computador e abra o Clipy de novo."
+      "unsupported": "O Clipy Show precisa de uma sessão X11. Escolha uma ao entrar no computador e abra o Clipy de novo."
     }
   },
   "ui": {
@@ -961,7 +961,7 @@
       }
     },
     "showIntro": {
-      "title": "Fale com seu agente de IA",
+      "title": "Mostre ao seu agente de IA o que você quer dizer",
       "hold": "Segure {key} em qualquer app, fale e solte.",
       "noKey": "Escolha uma tecla, segure e fale.",
       "seeHow": "Ver como",
@@ -1413,7 +1413,7 @@
       "windowsUnread": "O Clipy não conseguiu ler as configurações de privacidade do Windows. Verifique de novo ou reinicie o Clipy se isso continuar.",
       "loginItem": "Abrir o Clipy quando eu iniciar a sessão",
       "approve": "(aprove em {settings})",
-      "readyShow": "Experimente o Show primeiro: abra seu agente de IA, segure <key></key>, diga o que quer e solte. Para fazer um vídeo, abra o gravador."
+      "readyShow": "Experimente o Clipy Show primeiro: abra seu agente de IA, segure <key></key>, diga o que quer e solte. Para fazer um vídeo, abra o gravador."
     },
     "visuals": {
       "linkCopied": "Link copiado",
@@ -1442,8 +1442,8 @@
       "title": "Mostre ao seu agente de IA o que você quer dizer",
       "body": "Segure <key></key> no Claude, ChatGPT, Cursor ou qualquer app, fale e solte. O Clipy cola suas palavras com uma gravação da sua tela, para seu agente ver o que você vê.",
       "point": "Segure <point></point> enquanto fala para apontar coisas na tela.",
-      "turnOn": "Ativar o Show",
-      "unsupported": "O Show funciona em uma sessão X11. Entre em uma para falar assim com seu agente de IA."
+      "turnOn": "Ativar o Clipy Show",
+      "unsupported": "O Clipy Show funciona em uma sessão X11. Entre em uma para falar assim com seu agente de IA."
     }
   },
   "clipboard": {

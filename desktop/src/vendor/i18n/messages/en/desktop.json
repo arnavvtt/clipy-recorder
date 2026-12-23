@@ -71,23 +71,23 @@
       "clipboardCopiedOnly": "Copied. Clipy couldn't paste it for you, so press {key}.",
       "linkCopied": "Video link ready and copied to your clipboard.",
       "linkReady": "Your video link is ready.",
-      "talkTitle": "Talk to your agent",
+      "talkTitle": "Clipy Talk and Clipy Show",
       "talkStartFailed": "Clipy could not start recording: {reason}",
       "talkStopFailed": "Clipy could not finish this recording. It is kept in Local recordings.",
-      "talkEndingSoon": "Still recording. This take stops by itself in 30 seconds. Tap your talk key to finish it now.",
-      "dictateEndingSoon": "Still listening. This dictation stops by itself in 30 seconds. Tap your dictate key to finish it now.",
+      "talkEndingSoon": "Still recording. This take stops by itself in 30 seconds. Tap your Clipy Show key to finish it now.",
+      "dictateEndingSoon": "Still listening. This dictation stops by itself in 30 seconds. Tap your Clipy Talk key to finish it now.",
       "talkNoWords": "No speech was heard, so nothing was pasted. The recording is kept in Local recordings.",
       "talkCopiedOnly": "Copied. Press ⌘V to paste. Turn on Clipy in System Settings, Privacy & Security, Accessibility to paste automatically.",
       "dictateNoWords": "No speech was heard, so nothing was pasted.",
       "dictateStartFailed": "Clipy could not start dictating: {reason}",
       "dictateFailed": "Clipy could not turn this dictation into words, so nothing was pasted.",
       "dictateInterrupted": "Dictation stopped because a recording started. Nothing was pasted.",
-      "dictateNeedsModelWindows": "Dictate turns your words into text on this PC. Download the transcription model in Clipy Settings, Transcription, then hold the key again.",
+      "dictateNeedsModelWindows": "Clipy Talk turns your words into text on this PC. Download the transcription model in Clipy Settings, Transcription, then hold the key again.",
       "talkCopiedOnlyWindows": "Copied. Press Ctrl+V to paste.",
       "talkCopiedWhileRecording": "Copied. Press Ctrl+V to paste. Your words are not shown on screen while you record, and are kept in Clipy, Transcribe.",
       "talkKeptWhileRecording": "Your words are not shown on screen while you record. They are kept in Clipy, Transcribe.",
       "clipboardClosedWhileRecording": "Clipboard history stays closed while you record, so what you copied stays out of the recording.",
-      "dictateNeedsModelLinux": "Dictate turns your words into text on this computer. Download a transcription model in Clipy Settings, Transcription, then hold the key again.",
+      "dictateNeedsModelLinux": "Clipy Talk turns your words into text on this computer. Download a transcription model in Clipy Settings, Transcription, then hold the key again.",
       "updateReady": "Clipy {version} is downloaded. It installs when you quit Clipy, or choose Restart to finish update in the Clipy menu.",
       "updateReadyRestart": "Clipy {version} is downloaded. To install it, choose Restart to finish update in the Clipy menu.",
       "doDone": "Your task is done. See what Clipy did in the card on your screen.",
@@ -192,7 +192,7 @@
       "localUploadCancelled": "Upload cancelled.",
       "localUploadFailed": "The upload did not finish. Check your connection and try again.",
       "advancedDuringRecording": "Finish or cancel the recording first. Advanced settings apply from your next recording.",
-      "doKeyInUse": "Show, Dictate or Do already uses that key. Pick another key, or clear it there first.",
+      "doKeyInUse": "Clipy Show, Clipy Talk or Do already uses that key. Pick another key, or clear it there first.",
       "doUnsupported": "Do needs an X11 session on Linux. On Wayland, apps cannot see Esc outside their own window, so nothing could stop a task.",
       "doOff": "Do is off. Turn it on in Clipy Settings, Do.",
       "doRunning": "Clipy is already doing a task. Press Esc twice to stop it first.",
@@ -210,7 +210,7 @@
       "doNoRecording": "This task has no recording in your library.",
       "talkComboInUse": "Clipy already uses that combination. Pick another one, or clear it there first.",
       "talkComboTypes": "Shift with a letter or number types it. Add Control, Option, Command or Alt, or use Shift with F1 to F20.",
-      "talkComboPoints": "Holding Control points at things while you show. Pick a combination without Control for Show.",
+      "talkComboPoints": "Holding Control points at things while you show. Pick a combination without Control for Clipy Show.",
       "talkComboTaken": "Another app already uses that combination. Pick another one.",
       "shortcutsBusy": "Finish talking first, then reset the shortcuts."
     },
@@ -233,7 +233,7 @@
       "busy": {
         "recording": "A recording is in progress. Stop it before starting over.",
         "upload": "An upload is still finishing. Try again in a moment.",
-        "talkTake": "A Talk take is running. Finish it before starting over.",
+        "talkTake": "Clipy Talk or Clipy Show is running. Finish it before starting over.",
         "processing": "Clipy is still processing a recording. Try again in a moment.",
         "modelDownload": "A speech model is downloading. Wait for it or cancel it first."
       },
@@ -595,7 +595,7 @@
     },
     "talk": {
       "controlHint": "If macOS dictation is set to \"Press Control Key Twice\", turn that off in System Settings, Keyboard, Dictation.",
-      "fnClash": "macOS also uses the Fn key, so its emoji picker or dictation would open on top. Open System Settings, Keyboard, and set \"Press 🌐 key to\" to Do Nothing, or pick another talk key.",
+      "fnClash": "macOS also uses the Fn key, so its emoji picker or dictation would open on top. Open System Settings, Keyboard, and set \"Press 🌐 key to\" to Do Nothing, or pick another key.",
       "pauseMedia": {
         "title": "Pause media while talking",
         "subtitle": "Pauses Music, Spotify or the TV app while you talk.",
@@ -610,7 +610,7 @@
     },
     "transcription": {
       "title": "Transcription",
-      "intro": "Dictate and Show never leave this Mac. While you're signed in, recordings go to Clipy cloud.",
+      "intro": "Clipy Talk and Clipy Show never leave this Mac. While you're signed in, recordings go to Clipy cloud.",
       "more": "Clipy downloads its recommended open-source model by itself, and you can pick another model or Apple's built-in speech recognition instead. This model takes over recordings if the cloud can't be reached.",
       "introCloud": "The model marked Fallback takes over when the cloud can't be reached.",
       "recommended": "Recommended",
@@ -652,7 +652,7 @@
       "fillers": {
         "title": "Remove filler words",
         "subtitle": "Leaves out \"um\", \"uh\", \"erm\" and \"hmm\" in English.",
-        "more": "Works on local transcripts and on what Talk to your agent pastes. Transcripts in other languages are left as they are. Turn it off to keep every word as spoken."
+        "more": "Works on local transcripts and on what Clipy Talk and Clipy Show paste. Transcripts in other languages are left as they are. Turn it off to keep every word as spoken."
       },
       "style": {
         "title": "Dictation style",
@@ -751,33 +751,33 @@
     },
     "transcribeWith": {
       "title": "Transcribe with",
-      "intro": "One choice for Dictate, Show and recordings.",
-      "introCloud": "For Dictate and Show. While you're signed in, recordings are always transcribed by Clipy cloud.",
+      "intro": "One choice for Clipy Talk, Clipy Show and recordings.",
+      "introCloud": "For Clipy Talk and Clipy Show. While you're signed in, recordings are always transcribed by Clipy cloud.",
       "beta": "Beta",
       "device": {
         "title": "On this {device}",
         "body": "Private and offline. Nothing leaves your {device}.",
-        "bodyCloud": "Private and offline. Dictate and Show never leave your {device}.",
+        "bodyCloud": "Private and offline. Clipy Talk and Clipy Show never leave your {device}.",
         "bodyPc": "The speech model below, on this {device}.",
         "detail": "Your audio never leaves this {device}.",
-        "detailCloud": "The audio of Dictate and Show never leaves this {device}.",
+        "detailCloud": "The audio of Clipy Talk and Clipy Show never leaves this {device}.",
         "detailPc": "A downloaded model keeps your audio on this {device}. Clipy (online) sends recordings to Clipy.",
-        "detailPcCloud": "With a downloaded model, the audio of Dictate and Show stays on this {device}.",
+        "detailPcCloud": "With a downloaded model, the audio of Clipy Talk and Clipy Show stays on this {device}.",
         "moreCloud": "The model below transcribes them. While you're signed in, recordings send their audio to Clipy, which transcribes them with Deepgram."
       },
       "clipy": {
         "title": "Clipy cloud",
         "body": "Deepgram on Clipy. Better with names and accents. Nothing to set up.",
         "detail": "Sends your audio and your dictionary words to Clipy. You need to be signed in.",
-        "more": "This covers Dictate, Show and recordings, transcribed with Deepgram. Video and screenshots stay on this {device}."
+        "more": "This covers Clipy Talk, Clipy Show and recordings, transcribed with Deepgram. Video and screenshots stay on this {device}."
       },
       "key": {
         "title": "Your own key",
         "body": "OpenRouter, OpenAI, Groq, Deepgram, AssemblyAI, ElevenLabs or Gemini.",
         "provider": "Provider",
         "detail": "Sends your audio to {provider} ({host}) with your key.",
-        "more": "This covers Dictate, Show and recordings. Video and screenshots stay on this {device}.",
-        "detailCloud": "Dictate and Show send their audio to {provider} ({host}) with your key.",
+        "more": "This covers Clipy Talk, Clipy Show and recordings. Video and screenshots stay on this {device}.",
+        "detailCloud": "Clipy Talk and Clipy Show send their audio to {provider} ({host}) with your key.",
         "moreCloud": "While you're signed in, recordings go to Clipy instead. Video and screenshots stay on this {device}.",
         "label": "{provider} API key",
         "saved": "{provider} key saved",
@@ -1011,7 +1011,7 @@
     },
     "showTab": {
       "intro": "Some things are easier to show than to type. Hold a key, talk and point at your screen. Your AI agent gets your words and a recording of what you showed.",
-      "lesson": "How Show works",
+      "lesson": "How Clipy Show works",
       "step": "Step {number}: {title}",
       "pause": "Pause",
       "play": "Play",
@@ -1041,7 +1041,7 @@
       "changeKeys": "Want different keys?",
       "changeKeysHint": "Pick any key that is easy to hold while you talk.",
       "openShortcuts": "Open Shortcuts",
-      "unsupported": "Show needs an X11 session. Choose one when you log in to your computer, then open Clipy again."
+      "unsupported": "Clipy Show needs an X11 session. Choose one when you log in to your computer, then open Clipy again."
     }
   },
   "ui": {
@@ -1141,9 +1141,9 @@
     "worksAnywhere": "Works anywhere",
     "unavailable": "This shortcut isn't available. Pick another key.",
     "talk": {
-      "label": "Show",
+      "label": "Clipy Show",
       "hint": "Words and recording",
-      "dictateLabel": "Dictate",
+      "dictateLabel": "Clipy Talk",
       "dictateHint": "Words only",
       "howTo": "Hold to talk, or press twice for hands-free. Esc cancels.",
       "howToMore": "For hands-free you can also hold the key and press Space (this does not work with Control or a combination). On a laptop, hold Fn to press F1 to F12.",
@@ -1162,7 +1162,7 @@
         "right_shift": "Right Shift"
       },
       "howToWindows": "Hold to dictate, or press twice for hands-free. Esc cancels.",
-      "howToWindowsMore": "For hands-free you can also hold the key and press Space (this does not work with Ctrl or a combination). Dictate uses the transcription model from Settings, Transcription.",
+      "howToWindowsMore": "For hands-free you can also hold the key and press Space (this does not work with Ctrl or a combination). Clipy Talk uses the transcription model from Settings, Transcription.",
       "doLabel": "Do a task",
       "doHint": "Hold it, say what you want done, let go. Or tap it, talk, and tap again.",
       "orPick": "Or pick one:"
@@ -1508,7 +1508,7 @@
       }
     },
     "showIntro": {
-      "title": "Talk to your AI agent",
+      "title": "Show your AI agent what you mean",
       "hold": "Hold {key} in any app, talk, let go.",
       "noKey": "Pick a key, hold it in any app and talk.",
       "seeHow": "See how",
@@ -1754,7 +1754,7 @@
     },
     "origin": {
       "agent": "Recorded by an agent",
-      "talk": "Show take"
+      "talk": "Clipy Show"
     },
     "kept": "Kept",
     "moments": "{count, plural, one {# moment} other {# moments}}",
@@ -2047,8 +2047,8 @@
       "session": "Screen sharing",
       "recordings": "Recordings",
       "transcription": "Transcription",
-      "show": "Show",
-      "dictation": "Dictation",
+      "show": "Clipy Show",
+      "dictation": "Clipy Talk",
       "menuBar": "Menu bar",
       "systemTray": "System tray",
       "done": "All set"
@@ -2151,8 +2151,8 @@
     "transcription": {
       "eyebrow": "Optional",
       "title": "Transcription on this Mac",
-      "body": "Clipy is downloading {model}, its recommended transcription model ({size}). It transcribes Dictate and Show on this Mac, so their audio never leaves it. While you're signed in, recordings are transcribed by Clipy cloud. Carry on with setup while it downloads.",
-      "bodyApple": "Dictate and Show are transcribed with Apple's built-in speech recognition, on this Mac, and their audio never leaves it. While you're signed in, recordings are transcribed by Clipy cloud.",
+      "body": "Clipy is downloading {model}, its recommended transcription model ({size}). It transcribes Clipy Talk and Clipy Show on this Mac, so their audio never leaves it. While you're signed in, recordings are transcribed by Clipy cloud. Carry on with setup while it downloads.",
+      "bodyApple": "Clipy Talk and Clipy Show are transcribed with Apple's built-in speech recognition, on this Mac, and their audio never leaves it. While you're signed in, recordings are transcribed by Clipy cloud.",
       "starting": "Starting the download…",
       "downloading": "Downloading, {percent}%",
       "meanwhile": "Until it finishes, recordings and dictation keep using Apple's built-in speech recognition.",
@@ -2175,7 +2175,7 @@
       "title": "Talk instead of typing",
       "holdBefore": "Hold",
       "holdAfter": "anywhere you type, talk, and let go. Clipy types what you said where your cursor is.",
-      "keyOff": "Pick a dictation key in Settings, Shortcuts, and talk instead of typing anywhere.",
+      "keyOff": "Pick a Clipy Talk key in Settings, Shortcuts, and talk instead of typing anywhere.",
       "learnBody": "If Clipy mishears a name, fix it right there, then send it or click somewhere else. Clipy adds the word to your dictionary and shows a pop-up with Undo, so it is spelled right next time.",
       "learnHint": "Uses Accessibility. Password fields are never read, and only the words you fixed are kept, in your dictionary, which is saved with your Clipy account when you are signed in.",
       "modelWindows": "Clipy turns what you say into text on this PC, with a free model. It downloads by itself in the background a little after setup. Download it now so the key works straight away; Settings, Transcription has other models.",
@@ -2218,7 +2218,7 @@
       "windowsUnread": "Clipy couldn't read your Windows privacy settings. Check again, or restart Clipy if this keeps happening.",
       "loginItem": "Open Clipy when I log in",
       "approve": "(approve it in {settings})",
-      "readyShow": "Try Show first: open your AI agent, hold <key></key>, say what you want and let go. To make a video, open the recorder."
+      "readyShow": "Try Clipy Show first: open your AI agent, hold <key></key>, say what you want and let go. To make a video, open the recorder."
     },
     "visuals": {
       "linkCopied": "Link copied",
@@ -2263,8 +2263,8 @@
       "title": "Show your AI agent what you mean",
       "body": "Hold <key></key> in Claude, ChatGPT, Cursor or any app, talk, and let go. Clipy pastes your words with a recording of your screen, so your agent sees what you see.",
       "point": "Hold <point></point> while you talk to point at things on the screen.",
-      "turnOn": "Turn on Show",
-      "unsupported": "Show works in an X11 session. Log in to one to talk to your AI agent this way."
+      "turnOn": "Turn on Clipy Show",
+      "unsupported": "Clipy Show works in an X11 session. Log in to one to talk to your AI agent this way."
     }
   },
   "clipboard": {
@@ -2400,7 +2400,7 @@
     "working": "Clipy is writing your words"
   },
   "transcribe": {
-    "intro": "Everything you say with Dictate or Show is kept here, on this {device} only.",
+    "intro": "Everything you say with Clipy Talk or Clipy Show is kept here, on this {device} only.",
     "clearAll": "Clear all",
     "confirmClear": "Clear all?",
     "copy": "Copy",
@@ -2409,12 +2409,12 @@
     "more": "Show more",
     "less": "Show less",
     "kinds": {
-      "dictate": "Dictate",
-      "show": "Show"
+      "dictate": "Clipy Talk",
+      "show": "Clipy Show"
     },
     "ago": "{unit, select, now {just now} m {{count}m ago} h {{count}h ago} other {{count}d ago}}",
     "empty": "Nothing yet. Hold {key} and talk, then let go. Your words are pasted where you were typing and kept here.",
-    "emptyOff": "Nothing yet. Set a Dictate key in Settings, Shortcuts, then hold it and talk.",
+    "emptyOff": "Nothing yet. Set a Clipy Talk key in Settings, Shortcuts, then hold it and talk.",
     "failed": "Could not do that: {error}"
   },
   "pasteFallback": {
@@ -2439,8 +2439,8 @@
   "modelNotice": {
     "eyebrow": "Transcription",
     "downloadingTitle": "Downloading {model}",
-    "downloadingBody": "Clipy's recommended transcription model ({size}) for Dictate and Show. It runs on this Mac, so their audio never leaves it.",
-    "downloadingBodyWindows": "Clipy's recommended transcription model ({size}) for Dictate and Show. It runs on this {device}, so their audio never leaves it.",
+    "downloadingBody": "Clipy's recommended transcription model ({size}) for Clipy Talk and Clipy Show. It runs on this Mac, so their audio never leaves it.",
+    "downloadingBodyWindows": "Clipy's recommended transcription model ({size}) for Clipy Talk and Clipy Show. It runs on this {device}, so their audio never leaves it.",
     "meanwhile": "Until it finishes, Clipy keeps using Apple's built-in speech recognition.",
     "meanwhileOnline": "Until it finishes, Clipy keeps transcribing online.",
     "percent": "{percent}%",
@@ -2524,11 +2524,11 @@
       "agentReply": "Got it. I can see the bug at 0:12."
     },
     "talkIntro": {
-      "title": "Talk to your AI agent",
+      "title": "Show your AI agent what you mean",
       "body": "Hold <key></key> anywhere you type, say what you want and let go.",
-      "note": "Clipy pastes your words and a recording of your screen, so your AI agent sees what you mean.",
-      "bodyOff": "Pick a talk key in Settings, Shortcuts. Then hold it, say what you want and let go.",
-      "noteOff": "Clipy pastes your words and a recording of your screen for your AI agent."
+      "note": "Clipy Show pastes your words and a recording of your screen, so your AI agent sees what you mean.",
+      "bodyOff": "Pick a Clipy Show key in Settings, Shortcuts. Then hold it, say what you want and let go.",
+      "noteOff": "Clipy Show pastes your words and a recording of your screen for your AI agent."
     },
     "talkHandsFree": {
       "title": "Go hands-free",
@@ -2553,8 +2553,8 @@
     },
     "dictateIntro": {
       "title": "Just need the words?",
-      "body": "Hold <dictate></dictate> to dictate. Clipy types what you say where your cursor is, with no recording.",
-      "bodyOff": "Pick a Dictate key in Settings, Shortcuts to type with your voice, with no recording.",
+      "body": "Hold <dictate></dictate> to dictate. Clipy Talk types what you say where your cursor is, with no recording.",
+      "bodyOff": "Pick a Clipy Talk key in Settings, Shortcuts to type with your voice, with no recording.",
       "note": "Works in any app you can type in."
     },
     "dictateLearns": {

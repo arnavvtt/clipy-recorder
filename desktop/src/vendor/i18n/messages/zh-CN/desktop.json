@@ -71,23 +71,23 @@
       "clipboardCopiedOnly": "已复制。Clipy 无法替你粘贴，请按 {key}。",
       "linkCopied": "视频链接已生成并复制到剪贴板。",
       "linkReady": "你的视频链接已生成。",
-      "talkTitle": "和你的智能体对话",
+      "talkTitle": "Clipy Talk 和 Clipy Show",
       "talkStartFailed": "Clipy 无法开始录制：{reason}",
       "talkStopFailed": "Clipy 无法完成这段录制。它保存在本地录制中。",
-      "talkEndingSoon": "仍在录制。本次录制将在 30 秒后自动停止。现在轻按你的说话键即可结束。",
-      "dictateEndingSoon": "仍在聆听。本次听写将在 30 秒后自动停止。现在轻按你的听写键即可结束。",
+      "talkEndingSoon": "仍在录制。本次录制将在 30 秒后自动停止。现在轻按你的 Clipy Show 按键即可结束。",
+      "dictateEndingSoon": "仍在聆听。本次听写将在 30 秒后自动停止。现在轻按你的 Clipy Talk 按键即可结束。",
       "talkNoWords": "没有听到说话，所以没有粘贴任何内容。录制保存在本地录制中。",
       "talkCopiedOnly": "已复制。按 ⌘V 粘贴。在系统设置的隐私与安全性、辅助功能中打开 Clipy，即可自动粘贴。",
       "dictateNoWords": "没有听到说话，所以没有粘贴任何内容。",
       "dictateStartFailed": "Clipy 无法开始听写：{reason}",
       "dictateFailed": "Clipy 无法把这段听写转成文字，所以没有粘贴任何内容。",
       "dictateInterrupted": "因为开始了录制，听写已停止。没有粘贴任何内容。",
-      "dictateNeedsModelWindows": "听写会在这台电脑上把你说的话转成文字。请在 Clipy 设置的转录中下载转录模型，然后再按住按键。",
+      "dictateNeedsModelWindows": "Clipy Talk 会在这台电脑上把你说的话转成文字。请在 Clipy 设置的转录中下载转录模型，然后再按住按键。",
       "talkCopiedOnlyWindows": "已复制。按 Ctrl+V 粘贴。",
       "talkCopiedWhileRecording": "已复制。按 Ctrl+V 粘贴。录制期间你的文字不会显示在屏幕上，已保存在 Clipy 的 Transcribe 中。",
       "talkKeptWhileRecording": "录制期间你的文字不会显示在屏幕上，已保存在 Clipy 的 Transcribe 中。",
       "clipboardClosedWhileRecording": "录制期间剪贴板历史保持关闭，这样你复制的内容不会出现在录制中。",
-      "dictateNeedsModelLinux": "听写会在这台电脑上把你说的话转成文字。请在 Clipy 设置的转录中下载转录模型，然后再按住按键。",
+      "dictateNeedsModelLinux": "Clipy Talk 会在这台电脑上把你说的话转成文字。请在 Clipy 设置的转录中下载转录模型，然后再按住按键。",
       "updateReady": "Clipy {version} 已下载。退出 Clipy 时会自动安装，也可以在 Clipy 菜单中选择“重启以完成更新”。",
       "updateReadyRestart": "Clipy {version} 已下载。请在 Clipy 菜单中选择“重启以完成更新”来安装。",
       "doDone": "任务已完成。请在屏幕上的卡片中查看 Clipy 做了什么。",
@@ -192,7 +192,7 @@
       "localUploadCancelled": "已取消上传。",
       "localUploadFailed": "上传未完成。请检查网络连接后重试。",
       "advancedDuringRecording": "请先结束或取消录制。高级设置从下一次录制开始生效。",
-      "doKeyInUse": "Show、Dictate 或 Do 已在使用这个按键。请换一个按键，或先在那里清除它。",
+      "doKeyInUse": "Clipy Show、Clipy Talk 或 Do 已在使用这个按键。请换一个按键，或先在那里清除它。",
       "doUnsupported": "在 Linux 上，Do 需要 X11 会话。在 Wayland 上，应用无法在自己的窗口之外检测到 Esc，任务将无法停止。",
       "doOff": "Do 已关闭。请在 Clipy 设置的 Do 中开启。",
       "doRunning": "Clipy 正在执行一个任务。请先按两次 Esc 停止它。",
@@ -210,7 +210,7 @@
       "doNoRecording": "此任务在你的资源库中没有录制。",
       "talkComboInUse": "Clipy 已在使用这个组合键。请换一个，或先在那里清除它。",
       "talkComboTypes": "Shift 加字母或数字会输入字符。请加上 Control、Option、Command 或 Alt，或用 Shift 加 F1 到 F20。",
-      "talkComboPoints": "演示时按住 Control 是用来指示的。请为 Show 选择不含 Control 的组合键。",
+      "talkComboPoints": "演示时按住 Control 是用来指示的。请为 Clipy Show 选择不含 Control 的组合键。",
       "talkComboTaken": "另一个应用正在使用这个组合键。请换一个。",
       "shortcutsBusy": "请先说完，再重置快捷键。"
     },
@@ -233,7 +233,7 @@
       "busy": {
         "recording": "正在录制。请先停止录制再重新开始。",
         "upload": "上传仍在完成中。请稍后再试。",
-        "talkTake": "Talk 正在进行中。请先结束再重新开始。",
+        "talkTake": "Clipy Talk 或 Clipy Show 正在进行中。请先结束再重新开始。",
         "processing": "Clipy 仍在处理一段录制。请稍后再试。",
         "modelDownload": "正在下载语音模型。请等待下载完成或先取消下载。"
       },
@@ -514,7 +514,7 @@
     },
     "showTab": {
       "intro": "有些事演示比打字更容易。按住一个键，边说边指向屏幕。你的 AI 智能体会收到你说的话和你所演示内容的录屏。",
-      "lesson": "“演示”的用法",
+      "lesson": "Clipy Show 的用法",
       "step": "第 {number} 步：{title}",
       "pause": "暂停",
       "play": "播放",
@@ -544,7 +544,7 @@
       "changeKeys": "想换别的按键？",
       "changeKeysHint": "选一个说话时方便按住的键。",
       "openShortcuts": "打开快捷键",
-      "unsupported": "“演示”需要 X11 会话。请在登录电脑时选择它，然后重新打开 Clipy。"
+      "unsupported": "Clipy Show 需要 X11 会话。请在登录电脑时选择它，然后重新打开 Clipy。"
     }
   },
   "ui": {
@@ -961,7 +961,7 @@
       }
     },
     "showIntro": {
-      "title": "与你的 AI 智能体对话",
+      "title": "把你的意思展示给 AI 智能体",
       "hold": "在任何应用中按住 {key} 说话，然后松开。",
       "noKey": "选择一个键，按住并说话。",
       "seeHow": "查看用法",
@@ -1413,7 +1413,7 @@
       "windowsUnread": "Clipy 无法读取你的 Windows 隐私设置。请再次检查；如果问题持续，请重启 Clipy。",
       "loginItem": "登录时打开 Clipy",
       "approve": "（请在{settings}中批准）",
-      "readyShow": "先试试 Show：打开你的 AI 智能体，按住 <key></key>，说出你的需求，然后松开。要制作视频，请打开录制器。"
+      "readyShow": "先试试 Clipy Show：打开你的 AI 智能体，按住 <key></key>，说出你的需求，然后松开。要制作视频，请打开录制器。"
     },
     "visuals": {
       "linkCopied": "链接已复制",
@@ -1442,8 +1442,8 @@
       "title": "把你的意思展示给 AI 智能体",
       "body": "在 Claude、ChatGPT、Cursor 或任何应用中按住 <key></key> 说话，然后松开。Clipy 会粘贴你说的话和屏幕录制，让智能体看到你看到的内容。",
       "point": "说话时按住 <point></point>，即可指向屏幕上的内容。",
-      "turnOn": "开启 Show",
-      "unsupported": "Show 需要 X11 会话。登录 X11 会话后，就能这样与你的 AI 智能体对话。"
+      "turnOn": "开启 Clipy Show",
+      "unsupported": "Clipy Show 需要 X11 会话。登录 X11 会话后，就能这样与你的 AI 智能体对话。"
     }
   },
   "clipboard": {

@@ -71,23 +71,23 @@
       "clipboardCopiedOnly": "コピーしました。Clipy が貼り付けられなかったので、{key} を押してください。",
       "linkCopied": "動画リンクを作成し、クリップボードにコピーしました。",
       "linkReady": "動画リンクの準備ができました。",
-      "talkTitle": "エージェントに話しかける",
+      "talkTitle": "Clipy Talk と Clipy Show",
       "talkStartFailed": "Clipy は録画を開始できませんでした: {reason}",
       "talkStopFailed": "Clipy はこの録画を完了できませんでした。ローカル録画に保存されています。",
-      "talkEndingSoon": "録画を続けています。このテイクは 30 秒後に自動で停止します。今すぐ終えるにはトークキーをタップしてください。",
-      "dictateEndingSoon": "聞き取りを続けています。この音声入力は 30 秒後に自動で停止します。今すぐ終えるには音声入力キーをタップしてください。",
+      "talkEndingSoon": "録画を続けています。このテイクは 30 秒後に自動で停止します。今すぐ終えるには Clipy Show のキーをタップしてください。",
+      "dictateEndingSoon": "聞き取りを続けています。この音声入力は 30 秒後に自動で停止します。今すぐ終えるには Clipy Talk のキーをタップしてください。",
       "talkNoWords": "音声が聞き取れなかったため、何も貼り付けませんでした。録画はローカル録画に保存されています。",
       "talkCopiedOnly": "コピーしました。⌘V で貼り付けてください。システム設定のプライバシーとセキュリティ、アクセシビリティで Clipy をオンにすると自動で貼り付けます。",
       "dictateNoWords": "音声が聞き取れなかったため、何も貼り付けませんでした。",
       "dictateStartFailed": "Clipy は音声入力を開始できませんでした: {reason}",
       "dictateFailed": "Clipy はこの音声入力を文字にできなかったため、何も貼り付けませんでした。",
       "dictateInterrupted": "録画が始まったため音声入力を停止しました。何も貼り付けていません。",
-      "dictateNeedsModelWindows": "音声入力はこの PC 上で話した言葉を文字にします。Clipy の設定の文字起こしで文字起こしモデルをダウンロードしてから、もう一度キーを押し続けてください。",
+      "dictateNeedsModelWindows": "Clipy Talk はこの PC 上で話した言葉を文字にします。Clipy の設定の文字起こしで文字起こしモデルをダウンロードしてから、もう一度キーを押し続けてください。",
       "talkCopiedOnlyWindows": "コピーしました。Ctrl+V で貼り付けてください。",
       "talkCopiedWhileRecording": "コピーしました。Ctrl+V で貼り付けてください。録画中は話した言葉が画面に表示されず、Clipy の Transcribe に保存されます。",
       "talkKeptWhileRecording": "録画中は話した言葉が画面に表示されません。Clipy の Transcribe に保存されます。",
       "clipboardClosedWhileRecording": "録画中はクリップボード履歴を閉じたままにするため、コピーした内容は録画に映りません。",
-      "dictateNeedsModelLinux": "音声入力はこのコンピューター上で話した言葉を文字にします。Clipy の設定の文字起こしで文字起こしモデルをダウンロードしてから、もう一度キーを押し続けてください。",
+      "dictateNeedsModelLinux": "Clipy Talk はこのコンピューター上で話した言葉を文字にします。Clipy の設定の文字起こしで文字起こしモデルをダウンロードしてから、もう一度キーを押し続けてください。",
       "updateReady": "Clipy {version} をダウンロードしました。Clipy を終了するとインストールされます。Clipy のメニューで「再起動してアップデートを完了」を選ぶこともできます。",
       "updateReadyRestart": "Clipy {version} をダウンロードしました。インストールするには、Clipy のメニューで「再起動してアップデートを完了」を選んでください。",
       "doDone": "作業が終わりました。Clipy がしたことは画面のカードで確認できます。",
@@ -192,7 +192,7 @@
       "localUploadCancelled": "アップロードをキャンセルしました。",
       "localUploadFailed": "アップロードが完了しませんでした。接続を確認して、もう一度お試しください。",
       "advancedDuringRecording": "先に録画を終了するかキャンセルしてください。詳細設定は次の録画から反映されます。",
-      "doKeyInUse": "そのキーは Show、Dictate、Do のどれかで使われています。別のキーを選ぶか、先にそちらで解除してください。",
+      "doKeyInUse": "そのキーは Clipy Show、Clipy Talk、Do のどれかで使われています。別のキーを選ぶか、先にそちらで解除してください。",
       "doUnsupported": "Linux では、Do に X11 セッションが必要です。Wayland ではアプリが自分のウィンドウの外で Esc を検知できないため、作業を止める方法がなくなります。",
       "doOff": "Do はオフです。Clipy の設定の Do でオンにしてください。",
       "doRunning": "Clipy はすでに作業中です。先に Esc を 2 回押して止めてください。",
@@ -210,7 +210,7 @@
       "doNoRecording": "この作業の録画はライブラリにありません。",
       "talkComboInUse": "その組み合わせは Clipy ですでに使われています。別の組み合わせを選ぶか、先にそちらで解除してください。",
       "talkComboTypes": "Shift と文字や数字の組み合わせは入力に使われます。Control、Option、Command、Alt のどれかを加えるか、Shift と F1 から F20 を使ってください。",
-      "talkComboPoints": "Show の間、Control を押し続けると指し示しになります。Show には Control を含まない組み合わせを選んでください。",
+      "talkComboPoints": "Clipy Show の間、Control を押し続けると指し示しになります。Clipy Show には Control を含まない組み合わせを選んでください。",
       "talkComboTaken": "その組み合わせは別のアプリが使っています。別の組み合わせを選んでください。",
       "shortcutsBusy": "話し終えてから、ショートカットをリセットしてください。"
     },
@@ -233,7 +233,7 @@
       "busy": {
         "recording": "録画中です。最初からやり直す前に録画を停止してください。",
         "upload": "アップロードの完了を待っています。少ししてからもう一度お試しください。",
-        "talkTake": "Talk を実行中です。最初からやり直す前に終了してください。",
+        "talkTake": "Clipy Talk または Clipy Show を実行中です。最初からやり直す前に終了してください。",
         "processing": "Clipy が録画を処理しています。少ししてからもう一度お試しください。",
         "modelDownload": "音声認識モデルをダウンロードしています。完了を待つか、先にキャンセルしてください。"
       },
@@ -514,7 +514,7 @@
     },
     "showTab": {
       "intro": "文字で説明するより、見せたほうが早いことがあります。キーを押したまま話し、画面を指してください。AI エージェントには、あなたの言葉と見せた画面の録画が届きます。",
-      "lesson": "「見せる」の使い方",
+      "lesson": "Clipy Show の使い方",
       "step": "ステップ {number}：{title}",
       "pause": "一時停止",
       "play": "再生",
@@ -544,7 +544,7 @@
       "changeKeys": "別のキーを使いたいときは",
       "changeKeysHint": "話しながら押し続けやすいキーを選んでください。",
       "openShortcuts": "ショートカットを開く",
-      "unsupported": "「見せる」には X11 セッションが必要です。コンピューターへのログイン時に選び、Clipy を開き直してください。"
+      "unsupported": "Clipy Show には X11 セッションが必要です。コンピューターへのログイン時に選び、Clipy を開き直してください。"
     }
   },
   "ui": {
@@ -961,7 +961,7 @@
       }
     },
     "showIntro": {
-      "title": "AI エージェントに話しかける",
+      "title": "伝えたいことを AI エージェントに見せましょう",
       "hold": "どのアプリでも {key} を押したまま話して離します。",
       "noKey": "キーを選び、押したまま話します。",
       "seeHow": "使い方",
@@ -1413,7 +1413,7 @@
       "windowsUnread": "Clipy が Windows のプライバシー設定を読み取れませんでした。もう一度確認するか、繰り返し起きる場合は Clipy を再起動してください。",
       "loginItem": "ログイン時に Clipy を開く",
       "approve": "（{settings}で承認してください）",
-      "readyShow": "まずは Show を試しましょう。AI エージェントを開き、<key></key> を押したまま話して離します。動画を作るときはレコーダーを開きます。"
+      "readyShow": "まずは Clipy Show を試しましょう。AI エージェントを開き、<key></key> を押したまま話して離します。動画を作るときはレコーダーを開きます。"
     },
     "visuals": {
       "linkCopied": "リンクをコピーしました",
@@ -1442,8 +1442,8 @@
       "title": "伝えたいことを AI エージェントに見せましょう",
       "body": "Claude、ChatGPT、Cursor などのアプリで <key></key> を押したまま話し、離します。Clipy が言葉と画面の録画を貼り付けるので、エージェントもあなたと同じものを見られます。",
       "point": "話しながら <point></point> を押すと、画面上のものを指し示せます。",
-      "turnOn": "Show をオンにする",
-      "unsupported": "Show は X11 セッションで動作します。X11 でログインすると、AI エージェントに話しかけられます。"
+      "turnOn": "Clipy Show をオンにする",
+      "unsupported": "Clipy Show は X11 セッションで動作します。X11 でログインすると、AI エージェントに話しかけられます。"
     }
   },
   "clipboard": {
