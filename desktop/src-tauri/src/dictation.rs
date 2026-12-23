@@ -292,7 +292,7 @@ pub(crate) mod ahead {
     /// is transcribed again.
     fn more_said(pcm: &[f32], from: usize) -> bool {
         let loud = loudness(pcm);
-        let Some((level, floor)) = levels(&loud) else {
+        let Some((level, floor)) = levels(&loud, QUIET) else {
             return true;
         };
         let limit = (level * QUIET / 2.0).max(floor * 2.0);
@@ -308,24 +308,37 @@ pub(crate) mod ahead {
 
     /// How loud the speech and the room are. None when there is no speech
     /// that stands out.
-    fn levels(loud: &[f32]) -> Option<(f32, f32)> {
+    fn levels(loud: &[f32], quiet: f32) -> Option<(f32, f32)> {
         let mut sorted = loud.to_vec();
         sorted.sort_by(f32::total_cmp);
         // Speech fills at least a tenth of a second and stands out.
         let level = *sorted.get(sorted.len().checked_sub(6)?)?;
         let floor = sorted[sorted.len() / 20];
-        (level >= 0.002 && floor <= level * QUIET).then_some((level, floor))
+        (level >= 0.002 && floor <= level * quiet).then_some((level, floor))
     }
 
     /// Where the speech ends, in samples. None without any.
     fn speech_end(pcm: &[f32]) -> Option<usize> {
         let loud = loudness(pcm);
-        let (level, _) = levels(&loud)?;
-        // The last stretch of sound that is longer than a click.
+        let (level, _) = levels(&loud, QUIET)?;
+        last_above(&loud, level * QUIET)
+    }
+
+    /// The same for a long pause, where the quiet parts of a word do not
+    /// matter: it also finds one in a loud room, as long as the voice is
+    /// clearly over the noise. A steady noise alone is not speech.
+    pub(crate) fn rough_speech_end(pcm: &[f32]) -> Option<usize> {
+        let loud = loudness(pcm);
+        let (level, floor) = levels(&loud, 0.6)?;
+        last_above(&loud, (level * 0.25).max(floor * 1.35))
+    }
+
+    /// The end of the last sound over `limit` that is longer than a click.
+    fn last_above(loud: &[f32], limit: f32) -> Option<usize> {
         let mut run = 0;
         let mut end = None;
         for (i, &l) in loud.iter().enumerate() {
-            run = if l > level * QUIET { run + 1 } else { 0 };
+            run = if l > limit { run + 1 } else { 0 };
             if run > CLICK_FRAMES {
                 end = Some((i + 1) * FRAME);
             }
@@ -858,6 +871,10 @@ pub(crate) mod ahead {
     }
 }
 
+/// Where the speech in 16 kHz audio ends, in samples, for `do_mode`.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) use ahead::rough_speech_end as speech_end;
+
 /// The words of a task, with the same passes as any other take.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub(crate) fn task_words(heard: &clipy_local_stt::Transcript) -> Option<String> {
@@ -1283,6 +1300,8 @@ mod mac {
         fed: usize,
         /// The downloaded model working through `pcm` at each pause.
         ahead: Option<super::ahead::Ahead>,
+        /// Hears when a task has been said (Do mode).
+        ear: crate::do_mode::Ear,
     }
 
     impl Pump {
@@ -1293,6 +1312,7 @@ mod mac {
             if let Some(ahead) = self.ahead.as_mut() {
                 ahead.offer(self.pcm.samples());
             }
+            self.ear.offer(self.pcm.samples());
             if let Some(feed) = &self.feed {
                 let heard = self.pcm.samples();
                 feed.send(&heard[self.fed.min(heard.len())..]);
@@ -1377,6 +1397,7 @@ mod mac {
             feed,
             fed: 0,
             ahead,
+            ear: crate::do_mode::Ear::default(),
         };
         let mut mic = Some(mic);
         let mut mic_gone = false;
@@ -1627,6 +1648,7 @@ mod win {
         // stream while the copy is handed back.
         let mut feed = feed;
         let mut fed = 0usize;
+        let mut ear = crate::do_mode::Ear::default();
         let mut take = |samples: &[f32], rate: u32, channels: u16, levels: bool, feed: Option<&crate::cloud_stream::Feed>| {
             chunks += 1;
             pcm.push(&downmix(samples, channels), rate);
@@ -1638,6 +1660,7 @@ mod win {
             if let Some(ahead) = ahead.as_mut() {
                 ahead.offer(pcm.samples());
             }
+            ear.offer(pcm.samples());
             if levels {
                 let now_ms = started.elapsed().as_millis() as u64;
                 let level = crate::capture::level::samples_level(samples);

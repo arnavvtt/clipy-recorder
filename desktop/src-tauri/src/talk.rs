@@ -149,6 +149,10 @@ pub(crate) enum StopReason {
     RecordingControls,
     /// A recording started during a dictation.
     RecordingStarted,
+    /// Do mode: the person paused, so the task starts.
+    Paused,
+    /// Do mode: nobody talked.
+    Quiet,
 }
 
 impl StopReason {
@@ -161,6 +165,8 @@ impl StopReason {
             Self::TimeLimit => "time_limit",
             Self::RecordingControls => "recording_controls",
             Self::RecordingStarted => "recording_started",
+            Self::Paused => "paused",
+            Self::Quiet => "quiet",
         }
     }
 
@@ -410,6 +416,11 @@ pub(crate) struct TalkTracker {
     /// Any clean press ends a hands-free take, however long it is held:
     /// a dictation, where holding the key cannot mean pointing.
     stop_on_any_press: bool,
+    /// One clean tap starts a hands-free take (Do mode).
+    tap_starts: bool,
+    /// When a tap last started one. The second tap of a double tap does not
+    /// end it again.
+    tapped_on: Option<u64>,
     /// The last press that did not end a hands-free take, until read.
     ignored_stop: Option<IgnoredStop>,
     down_since: Option<u64>,
@@ -439,6 +450,7 @@ impl TalkTracker {
     pub(crate) fn for_kind(kind: TalkKind) -> Self {
         Self {
             stop_on_any_press: kind.voice_only(),
+            tap_starts: kind == TalkKind::Do,
             ..Self::default()
         }
     }
@@ -460,6 +472,15 @@ impl TalkTracker {
         }
     }
 
+    /// Do mode began the next hands-free take without a key.
+    pub(crate) fn resume(&mut self) {
+        self.active = Some(TalkMode::HandsFree);
+        self.tapped_on = None;
+        if self.down_since.is_some() {
+            self.swallow = true;
+        }
+    }
+
     /// The other kind of take is running: forget everything, and ignore
     /// this key until it has been let go, so a key still held when that take
     /// ends does not start one of its own.
@@ -467,6 +488,7 @@ impl TalkTracker {
         *self = Self {
             wait_release: true,
             stop_on_any_press: self.stop_on_any_press,
+            tap_starts: self.tap_starts,
             ..Self::default()
         };
     }
@@ -588,6 +610,10 @@ impl TalkTracker {
                     return Some(TalkAction::Stop);
                 }
                 if self.active == Some(TalkMode::HandsFree) {
+                    let tapped_on = self.tapped_on.take();
+                    if tapped_on.is_some_and(|on| since.saturating_sub(on) <= DOUBLE_TAP_GAP_MS) {
+                        return None;
+                    }
                     if !chorded && (self.stop_on_any_press || held < SHOW_STOP_TAP_MAX_MS) {
                         self.active = None;
                         return Some(TalkAction::Stop);
@@ -596,6 +622,11 @@ impl TalkTracker {
                     return None;
                 }
                 if self.active.is_none() && !chorded && held < TAP_MAX_MS {
+                    if self.tap_starts {
+                        self.active = Some(TalkMode::HandsFree);
+                        self.tapped_on = Some(now_ms);
+                        return Some(TalkAction::Start(TalkMode::HandsFree));
+                    }
                     self.last_tap_up = Some(now_ms);
                 }
                 None
@@ -3071,6 +3102,7 @@ mod mac {
             }
             let all_off = keys.iter().all(|k| *k == TalkKey::Off);
             if (all_off || CAPTURING.load(Ordering::SeqCst)) && SESSION.lock().is_none() {
+                crate::do_mode::off();
                 trackers = kinds.map(TalkTracker::for_kind);
                 spaces = [None, None, None];
                 std::thread::sleep(POLL_OFF);
@@ -3078,6 +3110,7 @@ mod mac {
             }
             std::thread::sleep(POLL);
 
+            drop_words_on_escape();
             let running = session_kind();
             for i in 0..kinds.len() {
                 let kind = kinds[i];
@@ -3094,6 +3127,12 @@ mod mac {
                     continue;
                 }
                 reconcile(&app, &mut trackers[i]);
+                if kind == TalkKind::Do && keys[i] == TalkKey::Off {
+                    crate::do_mode::off();
+                }
+                if kind == TalkKind::Do && do_mode_step(&app, &mut trackers[i]) {
+                    break;
+                }
                 let in_take = session_kind() == Some(kind);
                 let now_ms = clock.elapsed().as_millis() as u64;
                 let mut read = match keys[i] {
@@ -3113,6 +3152,10 @@ mod mac {
                 let action = trackers[i].update(read, now_ms);
                 if in_take && super::tip_triggers::became_hands_free(mode, trackers[i].active(), action) {
                     super::tip_triggers::went_hands_free(&app);
+                    if kind == TalkKind::Do {
+                        crate::do_mode::turn_on();
+                        crate::act::overlay::went_hands_free(&app);
+                    }
                 }
                 if let Some(ignored) = trackers[i].take_ignored_stop() {
                     note_ignored_stop(kind, ignored);
@@ -3125,8 +3168,19 @@ mod mac {
                     space_hands_free(keys[i]) && read.trigger && trackers[i].space_wanted(),
                 );
                 match action {
+                    // During a task: the tap ends Do mode, not the task.
+                    Some(TalkAction::Start(_)) if kind == TalkKind::Do && crate::do_mode::on() => {
+                        crate::do_mode::off();
+                        trackers[i].clear_active();
+                    }
                     Some(TalkAction::Start(mode)) => {
+                        if kind == TalkKind::Do && mode == TalkMode::HandsFree {
+                            crate::do_mode::turn_on();
+                        } else {
+                            crate::do_mode::off();
+                        }
                         if !try_begin(&app, kind) {
+                            crate::do_mode::off();
                             trackers[i].clear_active();
                         } else {
                             tracing::info!(?mode, ?kind, "talk take starting");
@@ -3141,13 +3195,68 @@ mod mac {
                     }
                     Some(TalkAction::Stop) => {
                         super::tip_triggers::take_stopping();
-                        request_end(&app, End::Stop);
+                        // Tapped to turn Do mode off before anything was said.
+                        let unused = kind == TalkKind::Do
+                            && mode == Some(TalkMode::HandsFree)
+                            && crate::do_mode::nothing_said();
+                        crate::do_mode::off();
+                        request_end(&app, if unused { End::Cancel } else { End::Stop });
                     }
-                    Some(TalkAction::Cancel) => request_end(&app, End::Cancel),
+                    Some(TalkAction::Cancel) => {
+                        crate::do_mode::off();
+                        request_end(&app, End::Cancel);
+                    }
                     None => {}
                 }
             }
         }
+    }
+
+    /// Esc between the end of a spoken task's take and its start.
+    fn drop_words_on_escape() {
+        let finishing = SESSION
+            .lock()
+            .as_ref()
+            .is_some_and(|s| s.kind == TalkKind::Do && s.phase == Phase::Finishing);
+        if finishing && (down(KVK_ESCAPE) || swallowed_escape()) {
+            crate::do_mode::drop_words();
+        }
+    }
+
+    /// Do mode: ends the take when the person paused, and begins the next
+    /// one when the task is done. True when it did something.
+    fn do_mode_step(app: &AppHandle, tracker: &mut TalkTracker) -> bool {
+        use crate::do_mode::{self, Step};
+        if tracker.active() == Some(TalkMode::HandsFree) {
+            let elapsed = SESSION
+                .lock()
+                .as_ref()
+                .filter(|s| s.kind == TalkKind::Do && s.phase == Phase::Recording)
+                .map(|s| s.started.elapsed());
+            let Some(step) = elapsed.and_then(do_mode::step) else {
+                return false;
+            };
+            tracker.clear_active();
+            let (reason, how) = match step {
+                Step::Run => (StopReason::Paused, End::Stop),
+                Step::Quiet => {
+                    do_mode::off();
+                    (StopReason::Quiet, End::Cancel)
+                }
+            };
+            note_reason(reason);
+            request_end(app, how);
+            return true;
+        }
+        if !do_mode::may_listen() || session_kind().is_some() {
+            return false;
+        }
+        if !try_begin(app, TalkKind::Do) {
+            do_mode::off();
+            return false;
+        }
+        tracker.resume();
+        true
     }
 
     /// Keeps Space Clipy's while this talk key is held on its own
@@ -3222,6 +3331,9 @@ mod mac {
         if let Some(kind) = warn {
             warn_ending(app, kind);
         }
+        if interrupted || external_stop || stop_now {
+            crate::do_mode::off();
+        }
         if interrupted {
             note_reason(StopReason::RecordingStarted);
             tracker.clear_active();
@@ -3290,7 +3402,10 @@ mod mac {
         }
         // First, before the microphone opens, so the key press is answered
         // at once and the chime is not in the take.
-        cue(app, crate::sound_cue::Cue::Start);
+        // Not again for each task of Do mode: the companion shows it listens.
+        if crate::do_mode::take_begins(kind == TalkKind::Do) {
+            cue(app, crate::sound_cue::Cue::Start);
+        }
         if pause_media(app) {
             crate::media_pause::pause_for_take();
         }
@@ -3328,6 +3443,7 @@ mod mac {
                 }
                 Err(err) => {
                     tracing::warn!(?kind, "talk take did not start: {err:#}");
+                    crate::do_mode::off();
                     clear_session(&app);
                     let key = match kind {
                         TalkKind::Show => "notifications.talkStartFailed",
@@ -3919,8 +4035,14 @@ mod mac {
         if kind == TalkKind::Do {
             match outcome {
                 Outcome::Paste(words) => crate::act::run_spoken(app, words),
+                _ if crate::do_mode::words_dropped() => {}
+                // A cough: Do mode listens once more.
+                Outcome::NothingHeard if crate::do_mode::on() => crate::do_mode::heard_no_words(),
                 Outcome::NothingHeard => notify(app, &crate::i18n::t("notifications.doNoWords")),
-                Outcome::Failed => notify(app, &crate::i18n::t("notifications.doFailed")),
+                Outcome::Failed => {
+                    crate::do_mode::off();
+                    notify(app, &crate::i18n::t("notifications.doFailed"));
+                }
             }
             return;
         }
@@ -4196,6 +4318,7 @@ mod win {
             }
             let all_off = keys.iter().all(|k| *k == TalkKey::Off);
             if (all_off || CAPTURING.load(Ordering::SeqCst)) && !session_active() {
+                crate::do_mode::off();
                 trackers = kinds.map(TalkTracker::for_kind);
                 spaces = [None, None, None];
                 std::thread::sleep(POLL_OFF);
@@ -4206,6 +4329,7 @@ mod win {
             // itself presses Ctrl, which must not look like a tap of a Ctrl
             // talk key. A key still held then is ignored until let go.
             if session_phase() == Some(Phase::Finishing) {
+                drop_words_on_escape();
                 for tracker in &mut trackers {
                     tracker.hold_off();
                 }
@@ -4228,6 +4352,12 @@ mod win {
                     continue;
                 }
                 reconcile(&app, &mut trackers[i]);
+                if kind == TalkKind::Do && keys[i] == TalkKey::Off {
+                    crate::do_mode::off();
+                }
+                if kind == TalkKind::Do && do_mode_step(&app, &mut trackers[i]) {
+                    break;
+                }
                 let in_take = session_kind() == Some(kind);
                 let now_ms = clock.elapsed().as_millis() as u64;
                 let mut read = match keys[i] {
@@ -4242,6 +4372,10 @@ mod win {
                 let action = trackers[i].update(read, now_ms);
                 if in_take && super::tip_triggers::became_hands_free(mode, trackers[i].active(), action) {
                     super::tip_triggers::went_hands_free(&app);
+                    if kind == TalkKind::Do {
+                        crate::do_mode::turn_on();
+                        crate::act::overlay::went_hands_free(&app);
+                    }
                 }
                 if let Some(ignored) = trackers[i].take_ignored_stop() {
                     note_ignored_stop(kind, ignored);
@@ -4254,7 +4388,17 @@ mod win {
                     space_hands_free(keys[i]) && read.trigger && trackers[i].space_wanted(),
                 );
                 match action {
+                    // During a task: the tap ends Do mode, not the task.
+                    Some(TalkAction::Start(_)) if kind == TalkKind::Do && crate::do_mode::on() => {
+                        crate::do_mode::off();
+                        trackers[i].clear_active();
+                    }
                     Some(TalkAction::Start(mode)) => {
+                        if kind == TalkKind::Do && mode == TalkMode::HandsFree {
+                            crate::do_mode::turn_on();
+                        } else {
+                            crate::do_mode::off();
+                        }
                         if try_begin(&app, kind) {
                             tracing::info!(?mode, ?kind, "talk take starting");
                             super::tip_triggers::take_started(&app, kind, mode, keys[0]);
@@ -4265,17 +4409,73 @@ mod win {
                             }
                             break;
                         }
+                        crate::do_mode::off();
                         trackers[i].clear_active();
                     }
                     Some(TalkAction::Stop) => {
                         super::tip_triggers::take_stopping();
-                        request_end(&app, End::Stop);
+                        // Tapped to turn Do mode off before anything was said.
+                        let unused = kind == TalkKind::Do
+                            && mode == Some(TalkMode::HandsFree)
+                            && crate::do_mode::nothing_said();
+                        crate::do_mode::off();
+                        request_end(&app, if unused { End::Cancel } else { End::Stop });
                     }
-                    Some(TalkAction::Cancel) => request_end(&app, End::Cancel),
+                    Some(TalkAction::Cancel) => {
+                        crate::do_mode::off();
+                        request_end(&app, End::Cancel);
+                    }
                     None => {}
                 }
             }
         }
+    }
+
+    /// Esc between the end of a spoken task's take and its start.
+    fn drop_words_on_escape() {
+        let finishing = SESSION
+            .lock()
+            .as_ref()
+            .is_some_and(|s| s.kind == TalkKind::Do && s.phase == Phase::Finishing);
+        if finishing && (down(vk::ESCAPE) || swallowed_escape()) {
+            crate::do_mode::drop_words();
+        }
+    }
+
+    /// Do mode: ends the take when the person paused, and begins the next
+    /// one when the task is done. True when it did something.
+    fn do_mode_step(app: &AppHandle, tracker: &mut TalkTracker) -> bool {
+        use crate::do_mode::{self, Step};
+        if tracker.active() == Some(TalkMode::HandsFree) {
+            let elapsed = SESSION
+                .lock()
+                .as_ref()
+                .filter(|s| s.kind == TalkKind::Do && s.phase == Phase::Recording)
+                .map(|s| s.started.elapsed());
+            let Some(step) = elapsed.and_then(do_mode::step) else {
+                return false;
+            };
+            tracker.clear_active();
+            let (reason, how) = match step {
+                Step::Run => (StopReason::Paused, End::Stop),
+                Step::Quiet => {
+                    do_mode::off();
+                    (StopReason::Quiet, End::Cancel)
+                }
+            };
+            note_reason(reason);
+            request_end(app, how);
+            return true;
+        }
+        if !do_mode::may_listen() || session_kind().is_some() {
+            return false;
+        }
+        if !try_begin(app, TalkKind::Do) {
+            do_mode::off();
+            return false;
+        }
+        tracker.resume();
+        true
     }
 
     /// Keeps Space Clipy's while this talk key is held on its own
@@ -4352,6 +4552,9 @@ mod win {
         }
         if let Some(kind) = warn {
             warn_ending(app, kind);
+        }
+        if interrupted || external_stop || stop_now {
+            crate::do_mode::off();
         }
         if interrupted {
             note_reason(StopReason::RecordingStarted);
@@ -4433,8 +4636,11 @@ mod win {
             });
         }
         // Before the microphone opens: answers the key press at once and
-        // keeps the chime out of the take.
-        cue(app, crate::sound_cue::Cue::Start);
+        // keeps the chime out of the take. Not again for each task of Do
+        // mode: the companion shows it listens.
+        if crate::do_mode::take_begins(kind == TalkKind::Do) {
+            cue(app, crate::sound_cue::Cue::Start);
+        }
         if kind == TalkKind::Dictate {
             crate::dictation::pill::show(app);
         }
@@ -4475,6 +4681,7 @@ mod win {
                 }
                 Err(err) => {
                     tracing::warn!(?kind, "talk take did not start: {err:#}");
+                    crate::do_mode::off();
                     clear_session(&app);
                     let key = match kind {
                         TalkKind::Show => "notifications.talkStartFailed",
@@ -4987,8 +5194,14 @@ mod win {
         if kind == TalkKind::Do {
             match outcome {
                 Outcome::Paste(words) => crate::act::run_spoken(app, words),
+                _ if crate::do_mode::words_dropped() => {}
+                // A cough: Do mode listens once more.
+                Outcome::NothingHeard if crate::do_mode::on() => crate::do_mode::heard_no_words(),
                 Outcome::NothingHeard => notify(app, &crate::i18n::t("notifications.doNoWords")),
-                Outcome::Failed => notify(app, &crate::i18n::t("notifications.doFailed")),
+                Outcome::Failed => {
+                    crate::do_mode::off();
+                    notify(app, &crate::i18n::t("notifications.doFailed"));
+                }
             }
             return;
         }
@@ -5948,6 +6161,32 @@ mod tests {
         assert_eq!(tracker.update(held, 0), None);
         assert_eq!(tracker.update(held, HOLD_START_MS), Some(TalkAction::Start(TalkMode::Hold)));
         assert_eq!(tracker.update(TalkKeys::default(), 2_000), Some(TalkAction::Stop));
+    }
+
+    #[test]
+    fn one_tap_of_the_do_key_starts_do_mode_and_another_ends_it() {
+        let tap = |tracker: &mut TalkTracker, at: u64| {
+            let held = TalkKeys { trigger: true, ..TalkKeys::default() };
+            assert_eq!(tracker.update(held, at), None);
+            tracker.update(TalkKeys::default(), at + 80)
+        };
+        let start = Some(TalkAction::Start(TalkMode::HandsFree));
+        let mut tracker = TalkTracker::for_kind(TalkKind::Do);
+        assert_eq!(tap(&mut tracker, 0), start);
+        // The second tap of a double tap, out of habit.
+        assert_eq!(tap(&mut tracker, 200), None);
+        assert_eq!(tracker.active(), Some(TalkMode::HandsFree));
+        assert_eq!(tap(&mut tracker, 5_000), Some(TalkAction::Stop));
+        // A pause ended the take, and the next one began by itself.
+        tracker.resume();
+        assert_eq!(tap(&mut tracker, 9_000), Some(TalkAction::Stop));
+        // Still so after another kind of take.
+        tracker.hold_off();
+        assert_eq!(tracker.update(TalkKeys::default(), 10_000), None);
+        assert_eq!(tap(&mut tracker, 11_000), start);
+        // The other keys still take two.
+        let mut tracker = TalkTracker::for_kind(TalkKind::Dictate);
+        assert_eq!(tap(&mut tracker, 0), None);
     }
 
     #[test]

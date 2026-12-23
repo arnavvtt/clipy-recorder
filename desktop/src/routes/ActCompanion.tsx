@@ -5,7 +5,7 @@ import { useActUi } from "../lib/useActUi";
 
 /** The line under the state: what is happening, in the person's words. */
 function detail(ui: ActUi, t: ReturnType<typeof useTranslations<"desktop.act">>): string {
-  if (ui.phase === "listening") return t("listeningHint");
+  if (ui.phase === "listening") return t(ui.handsFree ? "handsFreeHint" : "listeningHint");
   if (ui.phase === "hearing") return t("hearingHint");
   if (ui.phase === "stopped") return t("phase.stopped");
   return ui.line || ui.task;
@@ -44,7 +44,10 @@ export default function ActCompanion() {
 
   if (!ui) return null;
   const working = !listening && ui.phase !== "hearing" && ui.phase !== "stopped";
+  // While Do mode listens for the next task, the last one's result.
+  const last = listening && ui.handsFree ? ui.line : null;
   const aside = [
+    last,
     ui.recording ? t(`recording.${ui.recording}`) : null,
     ui.mode && ui.mode !== "background" ? t(`mode.${ui.mode}`) : null,
   ].filter(Boolean);
@@ -59,6 +62,7 @@ export default function ActCompanion() {
           </div>
         </div>
         {working && <span className="act-key-hint">{t("stopHint")}</span>}
+        {listening && ui.handsFree && <span className="act-key-hint">{t("handsFreeStop")}</span>}
       </div>
     </main>
   );

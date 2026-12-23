@@ -104,6 +104,8 @@ pub(crate) struct Ui {
     pub task: String,
     /// The step, or what the model wants to say.
     pub line: String,
+    /// Do mode: no key is held, and a pause starts the task.
+    pub hands_free: bool,
     pub recording: Option<RecordingScope>,
     pub card: Option<Card>,
 }
@@ -139,10 +141,30 @@ pub(crate) fn card_shown_at() -> Option<Instant> {
     *CARD_SHOWN.lock()
 }
 
-/// The Do key is held.
+/// The Do key is held, or Do mode listens for the next task. Then the last
+/// one's result stays in view.
 pub(crate) fn listening(app: &AppHandle) {
-    set(app, Some(Ui::default()));
+    let hands_free = crate::do_mode::on();
+    let last = ui().filter(|_| hands_free).and_then(|ui| match ui.card {
+        Some(Card::Ended { summary, .. }) => Some(summary),
+        _ => None,
+    });
+    set(
+        app,
+        Some(Ui {
+            hands_free,
+            line: last.unwrap_or_default(),
+            ..Ui::default()
+        }),
+    );
     super::prepare_to_run(app);
+}
+
+/// The key can be let go now: the take goes on without it.
+pub(crate) fn went_hands_free(app: &AppHandle) {
+    if ui().is_some_and(|ui| ui.phase == Phase::Listening) {
+        update(app, |ui| ui.hands_free = true);
+    }
 }
 
 /// The key was let go: turning the words into text.

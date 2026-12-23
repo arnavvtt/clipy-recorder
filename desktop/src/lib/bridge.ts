@@ -2734,6 +2734,8 @@ export interface ActUi {
   mode: ActMode | null;
   task: string;
   line: string;
+  /** Do mode: no key is held, and a pause starts the task. */
+  handsFree: boolean;
   recording: "window" | "display" | null;
   card: ActCard | null;
 }

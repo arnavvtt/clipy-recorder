@@ -1164,7 +1164,7 @@
       "howToWindows": "Hold to dictate, or press twice for hands-free. Esc cancels.",
       "howToWindowsMore": "For hands-free you can also hold the key and press Space (this does not work with Ctrl or a combination). Clipy Talk uses the transcription model from Settings, Transcription.",
       "doLabel": "Do a task",
-      "doHint": "Hold it, say what you want done, let go. Or tap it, talk, and tap again.",
+      "doHint": "Tap it and say what you want done. Clipy starts when you pause, then listens for the next task. Tap again to finish. Or hold the key while you talk.",
       "orPick": "Or pick one:"
     },
     "needsModifier": "Add Command, Control or Option to that key.",
@@ -2644,6 +2644,8 @@
     },
     "saving": "Nothing more is done. Saving the recording.",
     "listeningHint": "Say what you want done, then let go.",
+    "handsFreeHint": "Say what you want done, then pause.",
+    "handsFreeStop": "Tap your Do key to finish",
     "hearingHint": "Turning your words into text on this computer.",
     "mode": {
       "preview": "Preview, clicks nothing",

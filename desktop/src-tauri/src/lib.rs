@@ -145,6 +145,8 @@ mod talk;
 mod esc_swallow;
 // Dictation for the Dictate key: the microphone only, no recording.
 mod dictation;
+// Do mode: one tap, then one spoken task after the other.
+mod do_mode;
 // Dictation streamed to Clipy cloud while the key is held (Mac, Windows,
 // Linux).
 mod cloud_stream;

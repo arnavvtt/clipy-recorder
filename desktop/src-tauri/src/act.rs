@@ -241,6 +241,10 @@ pub(crate) fn heard_so_far(app: &AppHandle, words: &str) {
 
 /// The words of a Do take.
 pub(crate) fn run_spoken(app: &AppHandle, words: String) {
+    // What was prepared goes when the take ends.
+    if crate::do_mode::words_dropped() {
+        return;
+    }
     // The companion never takes the keyboard, so the app in front is still
     // the one the person was looking at.
     let target = crate::clipboard_history::frontmost_target();
@@ -249,8 +253,10 @@ pub(crate) fn run_spoken(app: &AppHandle, words: String) {
     overlay::set(app, Some(first_ui(app, &words)));
     let prepared = PREPARED.lock().take();
     let app = app.clone();
+    crate::do_mode::task_begins();
     tauri::async_runtime::spawn(async move {
         if let Err(message) = begin(&app, words, target, prepared).await {
+            crate::do_mode::task_over(false);
             overlay::set(&app, None);
             notify(&app, &message);
         }
@@ -385,6 +391,7 @@ fn stop_run(app: &AppHandle, id: u64) {
         run.question = None;
     }
     tracing::info!("Do: stopped by the person");
+    crate::do_mode::off();
     overlay::clear_marks(app);
     overlay::update(app, |ui| {
         ui.phase = Phase::Stopped;
@@ -651,9 +658,11 @@ impl Shown {
             ui.phase = phase;
             ui.card = Some(self.ended_card(how, summary.clone(), recording));
         });
+        crate::do_mode::task_over(how == "done");
         // Never the summary: it can quote the screen, and a notification can
         // show on a locked one. Stopping it by hand needs no news.
-        if let Some(news) = end_news(how) {
+        // Nor does Do mode: it listens again, and its bar shows the result.
+        if let Some(news) = end_news(how).filter(|_| !crate::do_mode::on()) {
             notify(&self.app, &t(news));
         }
         let (Some(video), Some(run_dir)) = (video, run_dir) else {
