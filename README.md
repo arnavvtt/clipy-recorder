@@ -52,8 +52,20 @@
 	It is the quickest way to get a feel for Clipy. Record a bug, share the link, and see how your team and your AI agent act on it. Free to start.
 </p>
 
+## Start here
+
+| You want to | You need | Go to |
+| --- | --- | --- |
+| Let your AI agent watch a video or your screen | Claude Code, Codex, Cursor or any agent that reads files | [Give your AI agent eyes](#give-your-ai-agent-eyes-in-30-seconds) |
+| Record on your own machine from the command line | Node.js 18.17 or newer and ffmpeg | [Record locally](#record-locally) |
+| Build the desktop app | Rust, Node.js 20.19 or newer and pnpm | [Build the desktop app](#build-the-desktop-app) |
+
+Prefer a ready-made app? [Get Clipy](#get-clipy) for macOS, Windows, Chrome,
+iPhone or Android.
+
 ## Table of contents
 
+- [Start here](#start-here)
 - [Give your AI agent eyes in 30 seconds](#give-your-ai-agent-eyes-in-30-seconds)
 - [How it works](#how-it-works)
 - [What Clipy is](#what-clipy-is)
@@ -64,6 +76,7 @@
 - [Record with the Clipy app](#record-with-the-clipy-app)
 - [Try Clipy and help shape it](#try-clipy-and-help-shape-it)
 - [Self-hosting](#self-hosting)
+  - [Record locally](#record-locally)
   - [Troubleshooting](#troubleshooting)
   - [Deployment options](#deployment-options)
   - [Build the desktop app](#build-the-desktop-app)
@@ -249,12 +262,7 @@ Want to know why a moment was or wasn't picked? See [how Clipy Local picks momen
 
 ## Record with the Clipy app
 
-1. Get Clipy for your device:
-   - [iPhone and iPad (App Store)](https://apps.apple.com/app/clipy-screen-recorder/id6836756677)
-   - [Android (Google Play)](https://play.google.com/store/apps/details?id=online.clipy.android)
-   - [Desktop app (macOS and Windows)](https://clipy.online/download)
-   - [Web app](https://clipy.online/)
-   - Or add the [Chrome extension](https://chromewebstore.google.com/detail/clipy-screen-recorder-for/kpoeghpnpjdaglohmnemgkljahinendl).
+1. [Get Clipy](#get-clipy) for your device, or open the [web app](https://clipy.online/).
 2. Pick a tab, window or screen, and turn the camera and mic on or off.
 3. Record and talk. Draw on the page, or hold Control in the desktop app to highlight what you mean.
 4. Stop. The link is already copied.
@@ -265,12 +273,7 @@ Want to know why a moment was or wasn't picked? See [how Clipy Local picks momen
 We build Clipy with the people who use it. Tell us how the Chrome extension,
 the iPhone and Android apps, the web app and the desktop app work for you.
 
-1. Get Clipy for your device:
-   - [iPhone and iPad (App Store)](https://apps.apple.com/app/clipy-screen-recorder/id6836756677)
-   - [Android (Google Play)](https://play.google.com/store/apps/details?id=online.clipy.android)
-   - [Desktop app](https://clipy.online/download)
-   - [Web app](https://clipy.online/)
-   - [Chrome extension](https://chromewebstore.google.com/detail/clipy-screen-recorder-for/kpoeghpnpjdaglohmnemgkljahinendl).
+1. [Get Clipy](#get-clipy) for your device.
 2. Use it for something real: a bug report, a demo, a walkthrough for a
    teammate.
 3. When something does not work as expected, record it with Clipy and
@@ -288,12 +291,23 @@ Everything in this repository runs on hardware you own. There is no server to
 stand up: recordings, transcripts, screenshots and the AREC stay in a folder
 on your machine, and your agent reads them from disk.
 
-The fastest way to run it is the CLI with `--local`:
+### Record locally
+
+The fastest way to run it is the CLI with `--local`. It needs Node.js 18.17 or
+newer and ffmpeg:
+
+| OS | Install ffmpeg |
+| --- | --- |
+| macOS | `brew install ffmpeg` |
+| Windows | `winget install Gyan.FFmpeg`, then open a new terminal |
+| Ubuntu or Debian | `sudo apt install ffmpeg` |
+| Fedora | `sudo dnf install ffmpeg` |
 
 ```bash
 npm i -g @clipy/cli
-clipy models download english-fast          # on-device speech, one-time download
+clipy models download english-fast          # on-device speech, one-time download (about 104 MB)
 clipy speech install                        # the engine that runs it (about 35 MB)
+clipy doctor --local                        # checks ffmpeg, speech and screen capture
 clipy record --local --mic --max 120        # press Enter or Ctrl-C to stop
 ```
 
@@ -304,54 +318,19 @@ The last line prints the path of `recording.arec`. Give that path to your
 agent. `clipy context import demo.mov --local` does the same for a video file,
 and `clipy local status` shows your settings.
 
-If you know the spoken language, set `transcription.language` in the local
-config file. For example, to transcribe Spanish on-device, download the
-`multilingual` model and use this setting.
-
-```json
-{ "transcription": { "kind": "local", "model": "multilingual", "language": "es" } }
-```
-
-`CLIPY_TRANSCRIBE_LANGUAGE` overrides the file for any transcription engine.
-Use a two-letter ISO 639-1 code supported by your model. Codes are saved in
-lowercase. To use the engine's default, omit the field and unset the env var.
-The `english-fast` model accepts only `en`.
-
-To let a model pick spoken moments too ("this button", "it breaks here"), start
-Ollama and run `ollama list`. Use the name from the `NAME` column, including
-its tag. If you have no models yet, `ollama pull qwen2.5:3b` installs the one
-used in this example:
+To record a web page instead of your screen, install Playwright once, then
+pass `--url`:
 
 ```bash
-export CLIPY_MODEL_PROVIDER=ollama
-export CLIPY_MODEL=qwen2.5:3b
-clipy local status
-clipy record --local --mic
+npm i -g playwright && npx playwright install chromium
+clipy record --local --url https://example.com --for 15
 ```
 
-On Windows, set the same variables in PowerShell:
-
-```powershell
-$env:CLIPY_MODEL_PROVIDER = "ollama"
-$env:CLIPY_MODEL = "qwen2.5:3b"
-clipy local status
-clipy record --local --mic
-```
-
-Or in Command Prompt:
-
-```bat
-set CLIPY_MODEL_PROVIDER=ollama
-set CLIPY_MODEL=qwen2.5:3b
-clipy local status
-clipy record --local --mic
-```
-
-For LM Studio or a custom endpoint, see the [provider settings](packages/config/README.md).
-
-Hosted providers work the same way (`openrouter`, `openai`, `gemini`, `groq`)
-with `CLIPY_MODEL_API_KEY`, or save the choice with
-`clipy local setup --model-provider ...`.
+Moments come from rules on your machine by default. To also pick what you point
+at while talking ("this button", "it breaks here"), choose a model: one running
+on your machine with Ollama or LM Studio, or your own key for OpenRouter,
+OpenAI, Gemini or Groq. [Local mode settings](docs/local-settings.md) has the
+commands for each, and how to set the spoken language.
 
 ### Troubleshooting
 
@@ -366,6 +345,15 @@ Node.js 18.17 or newer (`node --version`).
   `sudo apt-get install ffmpeg xvfb xauth libxtst6 python3`). To record a real
   screen, run the command from a desktop session, or point `--x-display :N`
   at the display. To record a web page rather than a screen, use `--url`.
+- **`ffmpeg was not found`.** Install it with the command for your OS under
+  [Record locally](#record-locally), open a new terminal, and check that
+  `ffmpeg -version` works. To use a copy that is not on `PATH`, set
+  `CLIPY_FFMPEG` to its full path.
+- **`--mic` stops with an audio input error** (Linux servers and containers).
+  There is no microphone to open. Leave out `--mic`, or start PulseAudio or
+  PipeWire; `pactl info` shows whether one is running.
+- **`--url` says Playwright is not installed.** Run
+  `npm i -g playwright && npx playwright install chromium`.
 - **`no speech model downloaded`, or the speech engine is not installed.**
   On-device transcription needs two one-time downloads:
   `clipy models download english-fast` (about 104 MB; `multilingual` is about
@@ -374,12 +362,13 @@ Node.js 18.17 or newer (`node --version`).
   key instead: `clipy local setup --transcribe openai --transcribe-key -`.
 - **`0 transcript segments`.** Microphone capture is off unless you pass
   `--mic`, so a take without it has no speech to transcribe. Record again
-  with `--mic`.
+  with `--mic`. If the take or video does have speech, the speech model is
+  missing: download it as above and run the import again.
 - **`--out ... is not empty`.** Clipy does not write into a folder that
   already holds files. Choose a new folder, or add `--force` to replace the
   take that is there. Without `--out`, each take gets its own folder under
   `~/clipy/recordings/`.
-  
+
 ### Deployment options
 
 | Method | Best for |
@@ -392,20 +381,25 @@ Node.js 18.17 or newer (`node --version`).
 
 `desktop/` is the Clipy desktop app for macOS, Windows and Linux, built with
 Tauri 2 (Rust) and React. You need Rust 1.88 or newer, Node.js 20.19 or newer
-and pnpm.
+and pnpm (`npm install -g pnpm`). A first build takes several GB of disk space.
 
 ```bash
-cd desktop
+git clone https://github.com/clipy-recorder/clipy.git
+cd clipy/desktop
 pnpm install --frozen-lockfile
-pnpm setup:native-deps  # macOS, once: downloads the FFmpeg framework
+pnpm setup:native-deps  # once: downloads FFmpeg on macOS and Windows, links it on Linux
 pnpm tauri:dev          # run it
 pnpm tauri:build        # build the app bundle, installer or Linux packages
 ```
 
-Windows needs FFmpeg 7 shared libraries, and Linux needs the WebKitGTK,
-PipeWire, X11 and FFmpeg development packages; the full steps are in
-[desktop/README.md](desktop/README.md). On Linux the build makes a .deb, an
-AppImage and an .rpm. Clipy Local there records the screen, a window or a
+Install your OS's build tools first: Xcode or the Command Line Tools on macOS,
+Visual Studio Build Tools and LLVM 18.1.8 on Windows, and the WebKitGTK,
+PipeWire, X11 and FFmpeg development packages on Linux. The exact commands are
+in [desktop/README.md](desktop/README.md). For a Linux environment with all of
+it installed, open the repository in GitHub Codespaces or the
+[dev container](.devcontainer/devcontainer.json).
+
+On Linux the build makes a .deb, an AppImage and an .rpm. Clipy Local there records the screen, a window or a
 region on X11, the microphone and system audio, and a V4L2 camera, with
 on-device transcription and the agent bridge. Wayland: in progress.
 
@@ -439,9 +433,11 @@ take an agent starts asks for your consent in the app.
 so nothing leaves your machine and no key is needed. It prints each moment's
 time, source and caption (the planner calls the caption `reason`).
 
-You need Node.js 20.19 or newer and pnpm. Run the commands from the repository root.
+You need Node.js 20.19 or newer and pnpm (`npm install -g pnpm`).
 
 ```bash
+git clone https://github.com/clipy-recorder/clipy.git
+cd clipy
 pnpm install
 pnpm build
 node examples/plan-moments.mjs

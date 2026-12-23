@@ -6,6 +6,8 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { missingLibclangMessage, setupWindowsFfmpeg, WINDOWS_ARCHIVE, windowsFfmpegDir } from "./setup-native-deps.mjs";
+
 const desktopDir = fileURLToPath(new URL("..", import.meta.url));
 const readConfig = (name) => JSON.parse(readFileSync(path.join(desktopDir, "src-tauri", name), "utf8"));
 
@@ -174,7 +176,7 @@ test("Windows rejects missing FFmpeg configuration and empty shared builds", (t)
   writeFileSync(path.join(malformed, "bin"), "not a directory");
   mkdirSync(path.join(bin, "unused.dll"));
   for (const [dir, message] of [
-    ["", /FFMPEG_DIR is not set/],
+    ["", /FFMPEG_DIR is not set[\s\S]*pnpm setup:native-deps/],
     [path.join(root, "missing"), /no bin directory/],
     [malformed, /no bin directory/],
     [path.join(root, "ffmpeg"), /no DLLs/],
@@ -183,6 +185,119 @@ test("Windows rejects missing FFmpeg configuration and empty shared builds", (t)
     assert.equal(result.status, 1);
     assert.match(result.stderr, message);
   }
+});
+
+test("Windows stages the FFmpeg setup:native-deps unpacked when FFMPEG_DIR is unset", (t) => {
+  const { root, bin, dest, run } = fixture(t);
+  writeFileSync(path.join(bin, "avutil-59.dll"), "from FFMPEG_DIR");
+  const native = path.join(root, "src-tauri/target/native-deps/bin");
+  mkdirSync(native, { recursive: true });
+  writeFileSync(path.join(native, "avutil-59.dll"), "from native-deps");
+  let result = run("win32", "");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(dest, "avutil-59.dll"), "utf8"), "from native-deps");
+  result = run("win32");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(readFileSync(path.join(dest, "avutil-59.dll"), "utf8"), "from FFMPEG_DIR");
+});
+
+const WINDOWS_FFMPEG_FILES = ["bin/avcodec-61.dll", "lib/avcodec.lib", "include/libavcodec/avcodec.h"];
+
+/** Runs the Windows FFmpeg setup in a temporary folder, with a download and a tar that only record their calls. */
+function windowsFfmpegFixture(t, { files = WINDOWS_FFMPEG_FILES } = {}) {
+  const targetDir = mkdtempSync(path.join(tmpdir(), "clipy-ffmpeg-"));
+  t.after(() => rmSync(targetDir, { recursive: true, force: true }));
+  t.mock.method(console, "log", () => {});
+  const native = path.join(targetDir, "native-deps");
+  const calls = [];
+  const setup = (options = {}) => setupWindowsFfmpeg({
+    env: {},
+    arch: "x86_64",
+    targetDir,
+    tar: "tar.exe",
+    fetch: async (archive, dir) => {
+      calls.push(["fetch", archive, dir]);
+    },
+    exec: async (file, args, { cwd }) => {
+      calls.push(["exec", file, args, cwd]);
+      for (const name of files) {
+        mkdirSync(path.dirname(path.join(native, name)), { recursive: true });
+        writeFileSync(path.join(native, name), name);
+      }
+    },
+    ...options,
+  });
+  return { targetDir, native, calls, setup };
+}
+
+test("Windows setup unpacks the pinned FFmpeg once", async (t) => {
+  const { targetDir, native, calls, setup } = windowsFfmpegFixture(t);
+  mkdirSync(path.join(native, "bin"), { recursive: true });
+  writeFileSync(path.join(native, "bin/avcodec-60.dll"), "another version");
+  await setup();
+  assert.match(WINDOWS_ARCHIVE.sha256, /^[0-9a-f]{64}$/);
+  assert.deepEqual(calls, [
+    ["fetch", WINDOWS_ARCHIVE, targetDir],
+    ["exec", "tar.exe", ["-xf", WINDOWS_ARCHIVE.name, "-C", "native-deps", "--strip-components", "1"], targetDir],
+  ]);
+  assert.deepEqual(readdirSync(native).sort(), [".version", "bin", "include", "lib"]);
+  assert.deepEqual(readdirSync(path.join(native, "bin")), ["avcodec-61.dll"], "files of another version are gone");
+
+  await setup();
+  assert.equal(calls.length, 2, "up to date");
+  rmSync(path.join(native, "lib"), { recursive: true });
+  await setup();
+  assert.equal(calls.length, 4, "an incomplete folder is unpacked again");
+  writeFileSync(path.join(native, ".version"), "ffmpeg-7.0-full_build-shared");
+  await setup();
+  assert.equal(calls.length, 6, "another version is replaced");
+});
+
+test("Windows setup leaves FFMPEG_DIR alone, on any CPU", async (t) => {
+  const { native, calls, setup } = windowsFfmpegFixture(t);
+  await setup({ env: { FFMPEG_DIR: "D:\\ffmpeg" }, arch: "aarch64" });
+  assert.deepEqual(calls, []);
+  assert.equal(existsSync(native), false);
+});
+
+test("Windows setup on ARM explains itself instead of fetching x64 files", async (t) => {
+  const { calls, setup } = windowsFfmpegFixture(t);
+  await assert.rejects(setup({ arch: "aarch64" }), /no pinned FFmpeg for aarch64 Windows[\s\S]*x64 versions of Node\.js and Rust/);
+  assert.deepEqual(calls, []);
+});
+
+test("Windows setup records nothing when the download or the unpacking fails", async (t) => {
+  const { native, setup } = windowsFfmpegFixture(t, { files: ["bin/avcodec-61.dll"] });
+  const marker = path.join(native, ".version");
+  await assert.rejects(setup({ fetch: async () => { throw new Error("checksum mismatch"); } }), /checksum mismatch/);
+  assert.equal(existsSync(native), false, "nothing is unpacked");
+  await assert.rejects(setup({ exec: async () => { throw new Error("tar failed"); } }), /tar failed[\s\S]*set FFMPEG_DIR/);
+  assert.equal(existsSync(marker), false);
+  await assert.rejects(setup(), /did not unpack to bin, include and lib/);
+  assert.equal(existsSync(marker), false);
+});
+
+test("the Windows build picks FFMPEG_DIR, then the unpacked FFmpeg, and says what is missing", () => {
+  const native = "C:\\clipy\\desktop\\src-tauri\\target\\native-deps";
+  const folder = (dir) => ["bin", "include\\libavcodec\\avcodec.h", "lib\\avcodec.lib"].map((name) => `${dir}\\${name}`);
+  const pick = (env, present) => windowsFfmpegDir({ env, nativeDeps: native, exists: (file) => present.includes(file) });
+  const both = [...folder(native), ...folder("D:\\ffmpeg")];
+  assert.equal(pick({ FFMPEG_DIR: "D:\\ffmpeg" }, both), "D:\\ffmpeg");
+  assert.equal(pick({}, both), native);
+  assert.equal(pick({ FFMPEG_DIR: "" }, both), native);
+  assert.throws(() => pick({}, []), /Run `pnpm setup:native-deps`[\s\S]*or set FFMPEG_DIR/);
+  // A wrong FFMPEG_DIR is reported, not silently replaced.
+  assert.throws(() => pick({ FFMPEG_DIR: "D:\\ffmpeg\\bin" }, both), /FFMPEG_DIR is D:\\ffmpeg\\bin, which has no bin/);
+  assert.throws(() => pick({ FFMPEG_DIR: "D:\\x" }, ["D:\\x\\bin"]), /has no include\\libavcodec\\avcodec\.h/);
+});
+
+test("a Windows build without libclang gets the pinned winget command", () => {
+  const message = (env, ...present) => missingLibclangMessage({ env, exists: (file) => present.includes(file) });
+  assert.match(message({}), /C:\\Program Files\\LLVM\\bin[\s\S]*winget install --exact --id LLVM\.LLVM --version 18\.1\.8/);
+  assert.equal(message({}, "C:\\Program Files\\LLVM\\bin\\libclang.dll"), null);
+  assert.equal(message({ ProgramFiles: "D:\\Programs" }, "D:\\Programs\\LLVM\\bin\\libclang.dll"), null);
+  assert.equal(message({ Path: "C:\\Windows;D:\\llvm\\bin" }, "D:\\llvm\\bin\\libclang.dll"), null);
+  assert.equal(message({ LIBCLANG_PATH: "D:\\llvm\\bin" }), null);
 });
 
 test("Windows refreshes changed DLL bytes even when their size is unchanged", (t) => {
@@ -210,7 +325,7 @@ test("the local edition bundles the sherpa-onnx DLLs on Windows only", () => {
   const windows = readConfig("tauri.local.windows.conf.json");
   assert.deepEqual(windows.bundle.resources, { "sherpa-bin/*.dll": "./" });
   const pkg = JSON.parse(readFileSync(path.join(desktopDir, "package.json"), "utf8"));
-  assert.equal(pkg.scripts["tauri:dev"], "node scripts/tauri-local.mjs dev");
+  assert.equal(pkg.scripts["tauri:dev"], "pnpm run setup:native-deps && node scripts/tauri-local.mjs dev");
   assert.equal(pkg.scripts["tauri:build"], "pnpm run setup:native-deps && node scripts/tauri-local.mjs build");
   const wrapper = readFileSync(path.join(desktopDir, "scripts/tauri-local.mjs"), "utf8");
   assert.match(wrapper, /const CARGO_ARGS = \[\];/);
