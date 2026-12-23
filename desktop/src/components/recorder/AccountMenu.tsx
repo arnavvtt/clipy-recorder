@@ -249,13 +249,19 @@ export function AccountMenu({
         <div
           role="menu"
           aria-label={t("title")}
-          className="absolute right-0 top-11 z-50 w-[288px] overflow-hidden rounded-2xl bg-surface shadow-pop animate-pop-in"
+          // The recorder is 340px wide and clips to its rounded sheet. The close
+          // button sits right of the avatar, so a 288px card lined up with the
+          // avatar ran off the left edge. `-right-10` steps past that button
+          // (36px plus the 4px gap) to the header's own right padding.
+          className="absolute -right-10 top-11 z-50 w-[288px] overflow-hidden rounded-2xl bg-surface shadow-pop animate-pop-in"
         >
           {/* Identity card: a brand band with the avatar riding its edge. */}
           <div className="relative h-14 bg-gradient-flash">
             <div aria-hidden className="absolute inset-0 opacity-30 [background:radial-gradient(circle_at_85%_20%,white,transparent_45%)]" />
           </div>
-          <div className="-mt-8 px-4">
+          {/* `relative`, because the band is positioned and would otherwise
+              paint over the half of the avatar that rides up onto it. */}
+          <div className="relative -mt-8 px-4">
             <div className="flex h-16 w-16 items-center justify-center rounded-full bg-surface">
               <Avatar user={user} isPro={isPro} size={56} />
             </div>
