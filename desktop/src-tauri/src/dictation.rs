@@ -168,7 +168,7 @@ pub(crate) mod ahead {
     use crate::transcription_models::{self, ChosenModel};
     use clipy_local_stt::audio::{detect_silences, SILENCE_NOISE_DB};
     use clipy_local_stt::{Gap, Segment, Transcript};
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{mpsc, Arc};
     use std::thread::JoinHandle;
 
@@ -187,6 +187,152 @@ pub(crate) mod ahead {
 
     type Part = (usize, Result<Transcript, String>);
 
+    /// The words of a spoken task, ready before the key is let go. A task is
+    /// short and is said in one go, so at the first short pause all of it is
+    /// transcribed, and when nothing more is said those words are the task's.
+    struct Task {
+        /// How much of the audio was handed over last.
+        handed: usize,
+        /// The same while nothing was said after it, or 0.
+        fresh: Arc<AtomicUsize>,
+        looked: usize,
+        jobs: mpsc::Sender<(usize, Vec<f32>)>,
+        done: mpsc::Receiver<(usize, Option<Transcript>)>,
+    }
+
+    /// A task longer than this is transcribed as any other take.
+    const MAX_TASK: usize = PCM_RATE as usize * 10;
+    /// The pause after which a task may be complete.
+    const TASK_PAUSE: usize = PCM_RATE as usize * 3 / 10;
+    const TASK_LOOK_EVERY: usize = PCM_RATE as usize / 10;
+    const FRAME: usize = PCM_RATE as usize / 50;
+    /// Silence is this far under the loudness of the speech (20 dB), so it
+    /// does not depend on how loud the microphone is. In a noisier room no
+    /// pause is found, and the words come after the key is let go.
+    const QUIET: f32 = 0.1;
+    /// Letting go of the key makes a click of up to 60 ms. No word is that
+    /// short.
+    const CLICK_FRAMES: usize = 3;
+
+    impl Task {
+        fn start(
+            model: ChosenModel,
+            words: Arc<Vec<String>>,
+            cancel: Arc<AtomicBool>,
+            heard: impl Fn(&Transcript) + Send + 'static,
+        ) -> std::io::Result<Self> {
+            let (jobs, rx) = mpsc::channel::<(usize, Vec<f32>)>();
+            let (tx, done) = mpsc::channel();
+            let fresh = Arc::new(AtomicUsize::new(0));
+            let still = fresh.clone();
+            std::thread::Builder::new().name("clipy-task-ahead".into()).spawn(move || {
+                for (at, pcm) in rx {
+                    let result = transcription_models::transcribe(model, &pcm, &cancel, &words);
+                    if cancel.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let whole = result.ok().filter(|t| t.gaps.is_empty() && !t.segments.is_empty());
+                    // "Open Calculator ... no, open Notes": the first words
+                    // can come back after the person went on.
+                    if let Some(transcript) = whole.as_ref().filter(|_| still.load(Ordering::SeqCst) == at) {
+                        heard(transcript);
+                    }
+                    if tx.send((at, whole)).is_err() {
+                        break;
+                    }
+                }
+            })?;
+            Ok(Self {
+                handed: 0,
+                fresh,
+                looked: 0,
+                jobs,
+                done,
+            })
+        }
+
+        fn offer(&mut self, pcm: &[f32]) {
+            if pcm.len() < self.looked + TASK_LOOK_EVERY {
+                return;
+            }
+            self.looked = pcm.len();
+            if pcm.len() > MAX_TASK || (self.handed > 0 && more_said(pcm, self.handed)) {
+                self.fresh.store(0, Ordering::SeqCst);
+            }
+            if pcm.len() > MAX_TASK {
+                return;
+            }
+            let Some(end) = speech_end(pcm).filter(|end| pcm.len() - end >= TASK_PAUSE) else {
+                return;
+            };
+            // Some of the pause stays, as the model expects one at the end.
+            let cut = end + TASK_PAUSE;
+            // Nothing was said since the last time.
+            if end > self.handed {
+                self.fresh.store(cut, Ordering::SeqCst);
+                if self.jobs.send((cut, pcm[..cut].to_vec())).is_ok() {
+                    self.handed = cut;
+                }
+            }
+        }
+
+        /// The words, when they are all of `pcm`. Waits for them if they are
+        /// on their way. None when something was said after them.
+        fn finish(self, pcm: &[f32]) -> Option<Transcript> {
+            if self.handed == 0 || pcm.len() > MAX_TASK || more_said(pcm, self.handed) {
+                return None;
+            }
+            drop(self.jobs);
+            self.done.iter().find(|(at, _)| *at == self.handed)?.1
+        }
+    }
+
+    /// Is there more after `from` than the click of the key? Half as loud as
+    /// what counts as speech is enough: too careful only means that the task
+    /// is transcribed again.
+    fn more_said(pcm: &[f32], from: usize) -> bool {
+        let loud = loudness(pcm);
+        let Some((level, floor)) = levels(&loud) else {
+            return true;
+        };
+        let limit = (level * QUIET / 2.0).max(floor * 2.0);
+        let after = loud.iter().skip(from / FRAME);
+        after.filter(|&&l| l > limit).count() > CLICK_FRAMES
+    }
+
+    fn loudness(pcm: &[f32]) -> Vec<f32> {
+        pcm.chunks_exact(FRAME)
+            .map(|frame| (frame.iter().map(|s| s * s).sum::<f32>() / FRAME as f32).sqrt())
+            .collect()
+    }
+
+    /// How loud the speech and the room are. None when there is no speech
+    /// that stands out.
+    fn levels(loud: &[f32]) -> Option<(f32, f32)> {
+        let mut sorted = loud.to_vec();
+        sorted.sort_by(f32::total_cmp);
+        // Speech fills at least a tenth of a second and stands out.
+        let level = *sorted.get(sorted.len().checked_sub(6)?)?;
+        let floor = sorted[sorted.len() / 20];
+        (level >= 0.002 && floor <= level * QUIET).then_some((level, floor))
+    }
+
+    /// Where the speech ends, in samples. None without any.
+    fn speech_end(pcm: &[f32]) -> Option<usize> {
+        let loud = loudness(pcm);
+        let (level, _) = levels(&loud)?;
+        // The last stretch of sound that is longer than a click.
+        let mut run = 0;
+        let mut end = None;
+        for (i, &l) in loud.iter().enumerate() {
+            run = if l > level * QUIET { run + 1 } else { 0 };
+            if run > CLICK_FRAMES {
+                end = Some((i + 1) * FRAME);
+            }
+        }
+        end
+    }
+
     pub(crate) struct Ahead {
         model: ChosenModel,
         words: Arc<Vec<String>>,
@@ -197,6 +343,7 @@ pub(crate) mod ahead {
         jobs: Option<mpsc::Sender<(usize, Vec<f32>)>>,
         join: Option<JoinHandle<Vec<Part>>>,
         cancel: Arc<AtomicBool>,
+        task: Option<Task>,
     }
 
     impl Ahead {
@@ -227,7 +374,22 @@ pub(crate) mod ahead {
                 jobs: Some(jobs),
                 join: Some(join),
                 cancel,
+                task: None,
             })
+        }
+
+        /// For a spoken task: its words are ready at the first short pause.
+        /// `heard` gets them right then, while the key is still held, and
+        /// again when more was said.
+        pub(crate) fn for_a_task(mut self, heard: impl Fn(&Transcript) + Send + 'static) -> Self {
+            self.task = Task::start(self.model, self.words.clone(), self.cancel.clone(), heard).ok();
+            self
+        }
+
+        /// The words of the task, if they were ready before the key was let
+        /// go. Blocking, for as long as they still take.
+        pub(crate) fn task_words(&mut self, pcm: &[f32]) -> Option<Transcript> {
+            self.task.take()?.finish(pcm)
         }
 
         pub(crate) fn model(&self) -> ChosenModel {
@@ -236,6 +398,9 @@ pub(crate) mod ahead {
 
         /// Called with the whole dictation so far; cheap between looks.
         pub(crate) fn offer(&mut self, pcm: &[f32]) {
+            if let Some(task) = &mut self.task {
+                task.offer(pcm);
+            }
             if pcm.len() < self.looked + LOOK_EVERY {
                 return;
             }
@@ -438,6 +603,7 @@ pub(crate) mod ahead {
                 jobs: None,
                 join: Some(std::thread::spawn(move || parts)),
                 cancel: Arc::new(AtomicBool::new(false)),
+                task: None,
             }
         }
 
@@ -549,6 +715,107 @@ pub(crate) mod ahead {
         }
 
         #[test]
+        fn a_task_ends_where_the_speech_does() {
+            let rate = PCM_RATE as usize;
+            let near = |found: Option<usize>, sec: f64| {
+                let want = (sec * rate as f64) as i64;
+                assert!((found.unwrap() as i64 - want).abs() <= FRAME as i64, "{found:?} {want}");
+            };
+            near(speech_end(&audio(&[(0.2, false), (1.0, true), (0.4, false)])), 1.2);
+            // More words after a pause move it.
+            let two = audio(&[(0.2, false), (1.0, true), (0.5, false), (0.6, true), (0.1, false)]);
+            near(speech_end(&two), 2.3);
+            // The click of the key does not.
+            let click = audio(&[(0.2, false), (1.0, true), (0.5, false), (0.06, true), (0.1, false)]);
+            near(speech_end(&click), 1.2);
+            // A quiet microphone makes no difference, a noisy room gives none.
+            let quiet: Vec<f32> = two.iter().map(|s| s * 0.02).collect();
+            near(speech_end(&quiet), 2.3);
+            let noisy: Vec<f32> = two.iter().map(|s| if *s == 0.0 { 0.2 } else { *s }).collect();
+            assert_eq!(speech_end(&noisy), None);
+            assert_eq!(speech_end(&audio(&[(1.0, false)])), None);
+            assert_eq!(speech_end(&[]), None);
+        }
+
+        /// A task whose transcriber answers with `text` for every piece.
+        fn task(text: &'static str) -> Task {
+            let (jobs, rx) = mpsc::channel::<(usize, Vec<f32>)>();
+            let (tx, done) = mpsc::channel();
+            std::thread::spawn(move || {
+                for (at, _) in rx {
+                    let _ = tx.send((at, Some(part(text, false))));
+                }
+            });
+            Task { handed: 0, fresh: Arc::default(), looked: 0, jobs, done }
+        }
+
+        /// Offers the audio the way the microphone does, bit by bit.
+        fn hear(task: &mut Task, pcm: &[f32]) {
+            for end in (0..=pcm.len()).step_by(160) {
+                task.offer(&pcm[..end]);
+            }
+        }
+
+        #[test]
+        fn the_words_are_ready_when_the_key_is_let_go_after_them() {
+            let said = audio(&[(0.2, false), (1.0, true), (0.5, false)]);
+            let mut t = task("Open Calculator.");
+            hear(&mut t, &said);
+            let at = t.handed;
+            assert!(at > 0 && at <= said.len());
+            assert_eq!(t.finish(&said).unwrap().segments[0].text, "Open Calculator.");
+
+            // Said to the end without a pause: the usual way.
+            let mut t = task("Open Calculator.");
+            let said = audio(&[(0.2, false), (1.0, true), (0.1, false)]);
+            hear(&mut t, &said);
+            assert!(t.finish(&said).is_none());
+
+            // The click of the key is not a word, but something short is, and
+            // so is something said more softly.
+            for (more, stands) in [
+                (vec![(0.06, true)], true),
+                (vec![(0.08, true)], false),
+                (vec![(0.04, true), (0.1, false), (0.04, true)], false),
+            ] {
+                let mut t = task("Open Calculator.");
+                let mut spans = vec![(0.2, false), (1.0, true), (0.5, false)];
+                spans.extend(more);
+                spans.push((0.1, false));
+                let said = audio(&spans);
+                hear(&mut t, &said);
+                assert_eq!(t.finish(&said).is_some(), stands, "{spans:?}");
+            }
+            let mut t = task("Open Calculator.");
+            let mut said = audio(&[(0.2, false), (1.0, true), (0.5, false), (0.4, true), (0.1, false)]);
+            said[27_200..].iter_mut().for_each(|s| *s *= 0.08);
+            hear(&mut t, &said);
+            assert!(t.finish(&said).is_none());
+
+            // While more is said, the first words open nothing any more.
+            let mut t = task("Open Calculator.");
+            let begun = audio(&[(0.2, false), (1.0, true), (0.5, false)]);
+            hear(&mut t, &begun);
+            assert_eq!(t.fresh.load(Ordering::SeqCst), t.handed);
+            t.looked = 0;
+            let more = audio(&[(0.2, false), (1.0, true), (0.5, false), (0.2, true)]);
+            t.offer(&more);
+            assert_eq!(t.fresh.load(Ordering::SeqCst), 0);
+            // After a pause it is the whole sentence that counts.
+            t.looked = 0;
+            let whole = audio(&[(0.2, false), (1.0, true), (0.5, false), (0.6, true), (0.4, false)]);
+            t.offer(&whole);
+            assert!(t.handed > begun.len());
+            assert_eq!(t.fresh.load(Ordering::SeqCst), t.handed);
+
+            // Something was said after them.
+            let mut t = task("Open Calculator.");
+            let said = audio(&[(0.2, false), (1.0, true), (0.5, false), (0.5, true)]);
+            hear(&mut t, &said);
+            assert!(t.finish(&said).is_none());
+        }
+
+        #[test]
         fn cuts_inside_a_long_pause_after_five_seconds_only() {
             let rate = PCM_RATE as usize;
             assert_eq!(next_cut(&audio(&[(4.0, true)])), None);
@@ -589,6 +856,15 @@ pub(crate) mod ahead {
             assert_eq!(joined.engine, "local:parakeet-en");
         }
     }
+}
+
+/// The words of a task, with the same passes as any other take.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub(crate) fn task_words(heard: &clipy_local_stt::Transcript) -> Option<String> {
+    let (mut segments, _) = crate::local::merge_model_transcript(&[], heard);
+    crate::transcript_cleanup::clean_segments(&mut segments, heard.language.as_deref(), |_| false);
+    crate::transcription_dictionary::correct_saved_segments(&mut segments);
+    crate::local::segments_words(&segments)
 }
 
 /// Groups mono microphone audio into `LIVE_BATCH_MS` batches for the live

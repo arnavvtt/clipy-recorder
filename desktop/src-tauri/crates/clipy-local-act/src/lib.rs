@@ -47,6 +47,13 @@ pub use clipy_local_moments::{Preset, ProviderConfig};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 use tokio::sync::oneshot;
 
+/// Opens the app in "open Calculator" while the person has not said yet that
+/// they are done. Only an app, by its name: a web page would open twice.
+/// True when something was opened. Nothing is reported; the run does that.
+pub async fn open_ahead(words: &str, config: &ActConfig) -> bool {
+    direct::open_app(words, config).await
+}
+
 /// Starts a run. It works on its own thread, so this can be called from
 /// anywhere, with or without an async runtime. The receiver ends after
 /// [`ActEvent::Finished`] or [`ActEvent::Failed`].

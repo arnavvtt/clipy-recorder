@@ -319,8 +319,18 @@ impl Run {
             .filter(|_| self.config.mode != Mode::Guide)
             .and_then(|task| crate::instant::instant(task));
         self.begin().await;
+        // A window that was read for nothing is the first one to plan from.
+        let mut read = None;
         if let Some(commands) = commands {
-            self.instant(commands).await?;
+            let look = self.look_to_plan().await?;
+            self.instant(commands, &look).await?;
+        } else if let Some((name, other)) = self.button() {
+            let look = self.look_to_plan().await?;
+            let sure = other.is_none_or(|other| look.named(&other).is_some());
+            match look.named(&name).filter(|_| sure) {
+                Some(element) => self.press_named(element, &name, &look).await?,
+                None => read = Some(look),
+            }
         }
         let mut idle = 0;
         let mut bad = 0;
@@ -336,7 +346,10 @@ impl Run {
             self.turn = StepTiming::default();
             // The connection opens while the window is read.
             self.planner.warm();
-            let look = self.look_to_plan().await?;
+            let look = match read.take() {
+                Some(look) => look,
+                None => self.look_to_plan().await?,
+            };
             let before = (self.landed, self.steps);
             match self.turn(&look).await? {
                 Ok(()) => bad = 0,
@@ -386,6 +399,14 @@ impl Run {
             }),
             recording: self.recording.as_ref().map(|r| r.scope),
         });
+    }
+
+    /// The control in "click Dark", when the task is no more than that.
+    fn button(&self) -> Option<(String, Option<String>)> {
+        if self.config.mode == Mode::Guide {
+            return None;
+        }
+        crate::instant::button(&self.task)
     }
 
     /// Starts the recording, while the first answer is on its way.
@@ -646,11 +667,10 @@ impl Run {
 
     /// Runs commands that needed no model. When the driver cannot do one,
     /// the planner takes over.
-    async fn instant(&mut self, commands: Vec<Command>) -> Result<(), End> {
-        let look = self.look_to_plan().await?;
+    async fn instant(&mut self, commands: Vec<Command>, look: &Look) -> Result<(), End> {
         for command in &commands {
             let before = self.landed;
-            self.act(command, &look).await?;
+            self.act(command, look).await?;
             if !self.said_no.is_empty() {
                 return Err(End::Finished(Outcome::Stopped, "Not done.".into()));
             }
@@ -668,6 +688,22 @@ impl Run {
             "Done.".into()
         };
         Err(End::Finished(Outcome::Done, summary))
+    }
+
+    /// Presses the control the person named. When nobody can say that it
+    /// worked, the planner looks at the window before the run is called done.
+    async fn press_named(&mut self, element: u32, name: &str, look: &Look) -> Result<(), End> {
+        self.all_worked = true;
+        let end = self.instant(vec![Command::Press { element }], look).await;
+        let done = matches!(end, Err(End::Finished(Outcome::Done, _)));
+        if !done || self.all_worked || self.config.mode == Mode::Preview {
+            return end;
+        }
+        self.notes.push(format!(
+            "The person named the control {}, so it was pressed already. Check in the window whether that did what they asked. If it did, answer done. Do not press it again only to be sure.",
+            crate::command::quote(name)
+        ));
+        Ok(())
     }
 
     // -----------------------------------------------------------------

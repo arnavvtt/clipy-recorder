@@ -484,9 +484,12 @@ impl Desk {
                 "background"
             };
             let mut args = json!({"pid": look.window.pid, "window_id": look.window.id,
-                                  "delivery_mode": mode,
-                                  // `settle` and `follow` see to that.
-                                  "post_action_wait": "none"});
+                                  "delivery_mode": mode});
+            // `settle` and `follow` see to that. The other systems' drivers
+            // do not wait, and refuse an action that says so.
+            if cfg!(target_os = "macos") {
+                args["post_action_wait"] = json!("none");
+            }
             if let (Some(args), Value::Object(more)) = (args.as_object_mut(), more) {
                 args.extend(more);
             }

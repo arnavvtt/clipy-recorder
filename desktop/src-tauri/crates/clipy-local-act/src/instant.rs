@@ -47,6 +47,14 @@ static OPEN: LazyLock<Regex> = LazyLock::new(|| {
 /// These lead to places inside an app too, so only a site is meant for sure.
 static GO: LazyLock<Regex> =
     LazyLock::new(|| re(r"(?i)^(?:go to|visit|take me to)(?: the)? (.+?)(?: website| site)?$"));
+/// "click Dark", and "click Dark instead of Light".
+static BUTTON: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)^(?:click|tap|press|hit|select|choose|go to)(?: on)?(?: the)? (.+?)(?: (?:button|link|tab|option))?(?: instead of(?: the)? (.+))?$",
+    )
+});
+/// Longer than this it describes a control and does not name it.
+const MAX_BUTTON_NAME: usize = 40;
 /// Words that make "open ..." a task, not an app's name.
 static TASKY: LazyLock<Regex> = LazyLock::new(|| {
     re(
@@ -57,19 +65,8 @@ static TASKY: LazyLock<Regex> = LazyLock::new(|| {
 /// The commands `task` asks for when it is simple enough to need no model.
 /// None: ask the planner. They pass the same safety gate as anything else.
 pub fn instant(task: &str) -> Option<Vec<Command>> {
-    let normal: String = task.nfkc().collect();
-    let text = normal.trim().trim_end_matches(['.', '!', '?', ',']).trim();
-    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let lower = text.to_lowercase();
-    // The cut is the same length in both only while lowering keeps lengths.
-    let skip = POLITE.find(&lower).map_or(0, |m| m.end());
-    let low = lower[skip..].trim_end_matches(" please").trim();
-    let said = text.get(skip..).unwrap_or(low);
-    let said = if said.to_lowercase().ends_with(" please") {
-        said.get(..said.len() - " please".len()).unwrap_or(said)
-    } else {
-        said
-    };
+    let (low, said) = plain(task);
+    let (low, said) = (low.as_str(), said.as_str());
 
     let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
     if matches!(
@@ -98,6 +95,38 @@ pub fn instant(task: &str) -> Option<Vec<Command>> {
     )
     .then(|| (commands.clone(), Instant::now()));
     Some(commands)
+}
+
+/// The control in "click Dark". Whether there is one with this name takes a
+/// look at the window.
+///
+/// The second name is the control in "instead of Light". It has to be there
+/// too: "instead of Light and then close the window" is a longer task.
+pub(crate) fn button(task: &str) -> Option<(String, Option<String>)> {
+    let (_, said) = plain(task);
+    let found = BUTTON.captures(&said)?;
+    let name = |at| found.get(at).map(|m| m.as_str().trim().to_string());
+    let first = name(1).filter(|n| n.chars().count() <= MAX_BUTTON_NAME)?;
+    Some((first, name(2)))
+}
+
+/// The words without greeting, "please" and the final stop: in lower case,
+/// and as they were said.
+fn plain(task: &str) -> (String, String) {
+    let normal: String = task.nfkc().collect();
+    let text = normal.trim().trim_end_matches(['.', '!', '?', ',']).trim();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let lower = text.to_lowercase();
+    // The cut is the same length in both only while lowering keeps lengths.
+    let skip = POLITE.find(&lower).map_or(0, |m| m.end());
+    let low = lower[skip..].trim_end_matches(" please").trim();
+    let said = text.get(skip..).unwrap_or(low);
+    let said = if said.to_lowercase().ends_with(" please") {
+        said.get(..said.len() - " please".len()).unwrap_or(said)
+    } else {
+        said
+    };
+    (low.to_string(), said.to_string())
 }
 
 fn match_phrase(low: &str, said: &str) -> Option<Vec<Command>> {
@@ -273,5 +302,32 @@ mod tests {
         ] {
             assert_eq!(instant(task), None, "{task}");
         }
+    }
+
+    #[test]
+    fn a_control_can_be_named() {
+        for (task, name) in [
+            ("click Dark", Some("Dark")),
+            ("press save", Some("save")),
+            ("go to Appearance", Some("Appearance")),
+            ("please click on the Sign in button", Some("Sign in")),
+            ("find the invoice", None),
+            (
+                "click the blue thing at the top right of the page next to the logo",
+                None,
+            ),
+        ] {
+            let found = button(task).map(|(name, other)| {
+                assert_eq!(other, None, "{task}");
+                name
+            });
+            assert_eq!(found.as_deref(), name, "{task}");
+        }
+        let two = |a: &str, b: &str| Some((a.to_string(), Some(b.to_string())));
+        assert_eq!(button("Click Dark instead of light."), two("Dark", "light"));
+        assert_eq!(
+            button("click Save instead of Cancel and then close the window"),
+            two("Save", "Cancel and then close the window")
+        );
     }
 }

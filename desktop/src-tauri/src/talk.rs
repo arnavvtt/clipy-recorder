@@ -1183,6 +1183,57 @@ pub(crate) fn take_in_progress() -> bool {
     }
 }
 
+/// Transcribes a spoken task at each short pause while the key is held, and
+/// opens the app it names, if that is all it asks for. `held` says whether the
+/// key still is.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn hear_task_ahead(
+    ahead: crate::dictation::ahead::Ahead,
+    app: &AppHandle,
+    held: impl Fn() -> bool + Send + 'static,
+) -> crate::dictation::ahead::Ahead {
+    let app = app.clone();
+    ahead.for_a_task(move |heard| {
+        if let Some(words) = crate::dictation::task_words(heard).filter(|_| held()) {
+            crate::act::heard_so_far(&app, &words);
+        }
+    })
+}
+
+/// The words of a task that were ready before the key was let go, and what is
+/// needed to transcribe it when there are none.
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+async fn task_ready(
+    pcm: &[f32],
+    ahead: Option<crate::dictation::ahead::Ahead>,
+) -> (Option<String>, Option<crate::dictation::ahead::Ahead>) {
+    let pcm = pcm.to_vec();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut ahead = ahead;
+        let heard = ahead.as_mut().and_then(|ahead| ahead.task_words(&pcm));
+        (heard.as_ref().and_then(crate::dictation::task_words), ahead)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+type ModelRun = tauri::async_runtime::JoinHandle<(Result<clipy_local_stt::Transcript, String>, Duration)>;
+
+/// The words of a task, when the model has all of them. Its result comes back
+/// too, for the way a dictation is put together.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+async fn whole_task(run: ModelRun) -> (Option<String>, ModelRun) {
+    let done = match run.await {
+        Ok(done) => done,
+        Err(error) => (Err(error.to_string()), Duration::ZERO),
+    };
+    let whole = done.0.as_ref().ok().filter(|heard| heard.gaps.is_empty());
+    let words = whole.and_then(crate::dictation::task_words);
+    (words, tauri::async_runtime::spawn(async move { done }))
+}
+
 /// Whether the running talk take is a Show take (it records the screen),
 /// not a dictation. `local::start` marks the take with it before its
 /// processing starts, so the take's transcription follows the Show choice.
@@ -3403,6 +3454,14 @@ mod mac {
             let ahead = model.and_then(|model| {
                 let words = crate::transcription_dictionary::saved_prompt_words();
                 crate::dictation::ahead::Ahead::start(model, words)
+                    .map(|ahead| match kind {
+                        TalkKind::Do => super::hear_task_ahead(ahead, &capture_app, || {
+                            SESSION.lock().as_ref().is_some_and(|s| {
+                                s.kind == TalkKind::Do && s.phase == Phase::Recording && s.pending.is_none()
+                            })
+                        }),
+                        _ => ahead,
+                    })
                     .map_err(|error| tracing::warn!("dictation transcriber did not start: {error}"))
                     .ok()
             });
@@ -3706,8 +3765,27 @@ mod mac {
         // Kept for the batch request if the stream fails.
         let batch_pcm = stream.is_some().then(|| pcm.clone());
         let live = tauri::async_runtime::spawn_blocking(crate::local::live_stt::finish_dictation);
+        let mut ahead = ahead;
+        // A task said before the key was let go has its words already.
+        if kind == TalkKind::Do {
+            let (words, unused) = super::task_ready(&pcm, ahead.take()).await;
+            ahead = unused;
+            if let Some(words) = words {
+                tracing::info!(
+                    source = "ahead",
+                    audio_ms,
+                    release_to_words_ms = released.elapsed().as_millis() as u64,
+                    "task heard"
+                );
+                crate::dictation::pill::hide(app);
+                crate::act::run_spoken(app, words);
+                // The next take opens the live recognizer again.
+                let _ = live.await;
+                return;
+            }
+        }
         let model = crate::transcription_models::chosen_model(app).filter(|_| !pcm.is_empty());
-        let model_run = model.map(|model| {
+        let mut model_run = model.map(|model| {
             // Pieces the model already transcribed during the hold, when it
             // ran with this same model.
             let ahead = ahead.filter(|ahead| ahead.model() == model);
@@ -3729,6 +3807,26 @@ mod mac {
                 (result, started.elapsed())
             })
         });
+        // A task runs on the model's words as soon as it has all of them.
+        // Apple's only fill gaps, and come later.
+        if kind == TalkKind::Do {
+            if let Some(run) = model_run {
+                let (words, done) = super::whole_task(run).await;
+                if let Some(words) = words {
+                    tracing::info!(
+                        source = "model",
+                        audio_ms,
+                        release_to_words_ms = released.elapsed().as_millis() as u64,
+                        "task heard"
+                    );
+                    crate::dictation::pill::hide(app);
+                    crate::act::run_spoken(app, words);
+                    let _ = live.await;
+                    return;
+                }
+                model_run = Some(done);
+            }
+        }
         let live = live.await.ok().flatten().map(|result| LiveHeard {
             segments: result.segments,
             usable: result.usable,
@@ -4484,6 +4582,14 @@ mod win {
             let words = crate::transcription_dictionary::saved_prompt_words();
             let ahead = model.filter(|_| !streaming).and_then(|model| {
                 crate::dictation::ahead::Ahead::start(model, words)
+                    .map(|ahead| match kind {
+                        TalkKind::Do => super::hear_task_ahead(ahead, &capture_app, || {
+                            SESSION.lock().as_ref().is_some_and(|s| {
+                                s.kind == TalkKind::Do && s.phase == Phase::Recording && s.pending.is_none()
+                            })
+                        }),
+                        _ => ahead,
+                    })
                     .map_err(|error| tracing::warn!("dictation transcriber did not start: {error}"))
                     .ok()
             });
@@ -4765,6 +4871,23 @@ mod win {
         } else {
             None
         };
+        let mut ahead = ahead;
+        // A task said before the key was let go has its words already.
+        if kind == TalkKind::Do {
+            let (words, unused) = super::task_ready(&pcm, ahead.take()).await;
+            ahead = unused;
+            if let Some(words) = words {
+                tracing::info!(
+                    source = "ahead",
+                    audio_ms,
+                    release_to_words_ms = released.elapsed().as_millis() as u64,
+                    "task heard"
+                );
+                crate::dictation::pill::hide(app);
+                crate::act::run_spoken(app, words);
+                return;
+            }
+        }
         // The model chosen when the key went down, if it is still installed.
         let model = model
             .filter(|_| !pcm.is_empty())
@@ -5959,4 +6082,42 @@ mod tests {
         assert_eq!(TalkKind::parse("dictate"), Some(TalkKind::Dictate));
         assert_eq!(TalkKind::parse("words"), None);
     }
+
+    #[tokio::test]
+    async fn a_task_runs_only_on_all_of_the_models_words() {
+        use clipy_local_stt::{Gap, Segment, Transcript};
+        let run = |heard: Result<(&str, bool), &str>| {
+            let heard = heard
+                .map(|(text, gap)| Transcript {
+                    segments: vec![Segment {
+                        start_ms: 0,
+                        end_ms: 900,
+                        text: text.into(),
+                    }],
+                    engine: "local:english-words".into(),
+                    language: Some("en".into()),
+                    gaps: gap
+                        .then(|| Gap {
+                            start_ms: 900,
+                            end_ms: 1800,
+                            reason: "decoder failed".into(),
+                        })
+                        .into_iter()
+                        .collect(),
+                })
+                .map_err(str::to_string);
+            tauri::async_runtime::spawn(async move { (heard, Duration::ZERO) })
+        };
+        let (words, _) = whole_task(run(Ok(("Open Calculator.", false)))).await;
+        assert_eq!(words.as_deref(), Some("Open Calculator."));
+        // Apple's words fill the gap, from the same result.
+        let (words, done) = whole_task(run(Ok(("Open Calculator.", true)))).await;
+        assert_eq!(words, None);
+        assert_eq!(done.await.unwrap().0.unwrap().gaps.len(), 1);
+        let (words, done) = whole_task(run(Err("no model"))).await;
+        assert_eq!(words, None);
+        assert!(done.await.unwrap().0.is_err());
+        assert_eq!(task_ready(&[0.0; 16_000], None).await.0, None);
+    }
+
 }

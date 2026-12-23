@@ -163,6 +163,15 @@ fn is_window(role: &str) -> bool {
     matches!(role, "application" | "frame" | "window" | "AXWindow")
 }
 
+fn can_be_pressed(role: &str) -> bool {
+    let role = role.trim_start_matches("AX").to_lowercase();
+    let kinds = [
+        "button", "link", "tab", "menu", "radio", "check", "toggle", "switch", "item", "row",
+        "cell",
+    ];
+    role != "table" && kinds.iter().any(|k| role.contains(k))
+}
+
 pub(crate) fn takes_text(role: &str) -> bool {
     let role = role.trim_start_matches("AX").to_lowercase();
     ["text", "entry", "edit", "search", "combo", "document"]
@@ -336,6 +345,28 @@ impl Look {
             at: Instant::now(),
             window,
         }
+    }
+
+    /// The one control with this name that can be pressed. None when there
+    /// are several, or when the list may not have all of them. "C++" is not
+    /// "C#", and "1.5" is not "15": only case, spaces and the dots of
+    /// "Save as..." make no difference.
+    pub fn named(&self, name: &str) -> Option<u32> {
+        let plain = |s: &str| -> String {
+            let s = s.trim().trim_end_matches('…');
+            let s = s.strip_suffix("...").unwrap_or(s).to_lowercase();
+            s.split_whitespace().collect::<Vec<_>>().join(" ")
+        };
+        let want = plain(name);
+        if want.is_empty() || self.truncated {
+            return None;
+        }
+        let mut hits = self
+            .elements
+            .iter()
+            .filter(|e| e.enabled && can_be_pressed(&e.role) && plain(&e.name) == want);
+        let first = hits.next()?;
+        hits.next().is_none().then_some(first.mark)
     }
 
     pub fn find(&self, mark: u32) -> Option<&Element> {

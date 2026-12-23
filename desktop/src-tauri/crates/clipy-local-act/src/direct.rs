@@ -116,16 +116,35 @@ pub(crate) async fn run(
     control: &Control,
     tx: &UnboundedSender<ActEvent>,
 ) -> bool {
-    if !system_open(config) || !config.mode.acts() {
+    let Some(thing) = only_opens(task, config) else {
         return false;
+    };
+    // Stopped: the run that follows says so, and opens nothing.
+    if control.check().is_err() || control.or_stop(open_thing(&thing)).await != Ok(true) {
+        return false;
+    }
+    report(task, config, &thing, tx);
+    true
+}
+
+/// The app in a task that only opens one, opened without a word about it.
+pub(crate) async fn open_app(words: &str, config: &ActConfig) -> bool {
+    match only_opens(words, config).filter(|thing| thing.app) {
+        Some(thing) => open_thing(&thing).await,
+        None => false,
+    }
+}
+
+/// What the task opens, when that is all it does and nothing has to be asked.
+fn only_opens(task: &str, config: &ActConfig) -> Option<Thing> {
+    if !system_open(config) || !config.mode.acts() {
+        return None;
     }
     let commands = crate::instant::instant(task);
     let Some([Command::Open { what }]) = commands.as_deref() else {
-        return false;
+        return None;
     };
-    let Some(thing) = thing(what, installed) else {
-        return false;
-    };
+    let thing = thing(what, installed)?;
     // The same gate as for everything else. What needs a yes is asked there.
     let action = Action::Open {
         what: if thing.app {
@@ -139,26 +158,16 @@ pub(crate) async fn run(
             safety::enforce_mode(config.mode, &action),
             ModeDecision::Allow
         );
-    if !free || control.check().is_err() {
-        return false;
-    }
-    let mut opened = false;
+    free.then_some(thing)
+}
+
+async fn open_thing(thing: &Thing) -> bool {
     for place in &thing.places {
-        // Stopped: the run that follows says so, and opens nothing.
-        match control.or_stop(open(place, true)).await {
-            Ok(true) => {
-                opened = true;
-                break;
-            }
-            Ok(false) => {}
-            Err(_) => return false,
+        if open(place, true).await {
+            return true;
         }
     }
-    if !opened {
-        return false;
-    }
-    report(task, config, &thing, tx);
-    true
+    false
 }
 
 fn report(task: &str, config: &ActConfig, thing: &Thing, tx: &UnboundedSender<ActEvent>) {

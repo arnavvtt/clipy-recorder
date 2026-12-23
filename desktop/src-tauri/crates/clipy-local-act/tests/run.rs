@@ -680,6 +680,66 @@ async fn an_instant_command_that_does_not_work_goes_to_the_planner() {
 }
 
 #[tokio::test]
+async fn presses_a_control_by_its_name() {
+    let mut state = form(0);
+    state["effect"]["click"] = json!("confirmed");
+    let screen = Screen::new(state);
+    let (handle, mut events) = start("Click Next.".into(), screen.script(Mode::Background, &[]));
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen), (Outcome::Done, "Done.".into()));
+    assert_eq!(steps(&seen), ["press done"]);
+    assert!(!seen.contains(&ActEvent::Thinking));
+
+    // It is asked about like any other press.
+    let (handle, mut events) = start("press send".into(), screen.script(Mode::Background, &[]));
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert!(seen.iter().any(|e| matches!(e, ActEvent::Confirm { .. })));
+    assert_eq!(screen.acts().len(), 1);
+
+    // More to do than the press: a task for the model.
+    let config = screen.script(Mode::Background, &["done \"Both done.\""]);
+    let task = "click Next instead of Send and then close the window";
+    let (handle, mut events) = start(task.into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen).1, "Both done.");
+    assert_eq!(screen.acts().len(), 1);
+
+    // Nearly the same name is another control.
+    let config = screen.script(Mode::Background, &["done \"No Next! here.\""]);
+    let (handle, mut events) = start("click Ne-xt".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen).1, "No Next! here.");
+
+    // No such control: a task for the model.
+    let config = screen.script(Mode::Background, &["done \"No Print here.\""]);
+    let (handle, mut events) = start("click Print".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen).1, "No Print here.");
+}
+
+#[tokio::test]
+async fn a_named_press_nobody_could_confirm_is_checked_before_it_is_done() {
+    let screen = Screen::new(form(0));
+    let config = screen.script(Mode::Background, &["done \"The next page is open.\""]);
+    let (handle, mut events) = start("Click Next.".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    // Pressed once, and before the model was asked.
+    assert_eq!(screen.acts().len(), 1);
+    let at = |found: fn(&ActEvent) -> bool| seen.iter().position(found).unwrap();
+    let pressed = at(|e| {
+        matches!(
+            e,
+            ActEvent::Step {
+                status: StepStatus::Done,
+                ..
+            }
+        )
+    });
+    assert!(pressed < at(|e| matches!(e, ActEvent::Thinking)));
+    assert_eq!(finished(&seen).1, "The next page is open.");
+}
+
+#[tokio::test]
 async fn opens_only_installed_apps_and_follows_the_window() {
     let mut state = form(0);
     state["apps"] = json!([

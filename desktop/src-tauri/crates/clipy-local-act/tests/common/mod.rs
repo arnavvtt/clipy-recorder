@@ -43,7 +43,9 @@ pub fn fake_driver_main() {
                 .append(true)
                 .open(dir.join("calls.jsonl"))
                 .unwrap();
-            writeln!(log, "{}", json!({"tool": tool, "args": args})).unwrap();
+            // In one piece: a test may be reading it right now.
+            let line = format!("{}\n", json!({"tool": tool, "args": args}));
+            log.write_all(line.as_bytes()).unwrap();
             match tool_call(&dir, tool, args, &mut snapshot) {
                 Some(result) => result,
                 None => continue,
@@ -69,6 +71,14 @@ fn tool_call(dir: &Path, tool: &str, args: &Value, snapshot: &mut u32) -> Option
     let state = read(dir);
     if state["die"] == tool {
         std::process::exit(1);
+    }
+    // Like the real one, which knows this only on the Mac.
+    if !cfg!(target_os = "macos") && !args["post_action_wait"].is_null() {
+        let text = "unknown argument post_action_wait";
+        return Some(
+            json!({"isError": true, "content": [{"type": "text", "text": text}],
+                           "structuredContent": {"code": "invalid_args"}}),
+        );
     }
     if state["hang"] == tool {
         return None;
@@ -159,7 +169,10 @@ fn tool_call(dir: &Path, tool: &str, args: &Value, snapshot: &mut u32) -> Option
             ok(json!({"effect": "confirmed"}))
         }
         "launch_app" => ok(json!({"pid": 77})),
-        _ => ok(json!({"effect": "unverifiable"})),
+        _ => {
+            let effect = state["effect"][tool].as_str();
+            ok(json!({"effect": effect.unwrap_or("unverifiable")}))
+        }
     }
 }
 

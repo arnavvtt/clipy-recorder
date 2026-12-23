@@ -222,6 +222,23 @@ fn run_config(
     config
 }
 
+/// What was said so far, at a pause while the Do key is still held. "Open
+/// Calculator" needs no key release to be clear: it opens now, and the run
+/// that follows finds it in front.
+pub(crate) fn heard_so_far(app: &AppHandle, words: &str) {
+    if made_up() {
+        return;
+    }
+    let Ok(ready) = check(app) else { return };
+    let config = run_config(ready.stored, ready.planner, None);
+    let words = words.to_string();
+    tauri::async_runtime::spawn(async move {
+        if clipy_local_act::open_ahead(&words, &config).await {
+            tracing::info!("Do: opened before the key was let go");
+        }
+    });
+}
+
 /// The words of a Do take.
 pub(crate) fn run_spoken(app: &AppHandle, words: String) {
     // The companion never takes the keyboard, so the app in front is still
