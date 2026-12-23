@@ -910,6 +910,7 @@ dependencies = [
  "base64 0.22.1",
  "clipy-local-moments",
  "flate2",
+ "image",
  "libc",
  "png 0.18.1",
  "regex",

@@ -23,6 +23,7 @@ use crate::folder::{describe, one_line, random_u32, Confirmed, Folder, Step, Ste
 use crate::history::History;
 use crate::look::{takes_text, Element, Look};
 use crate::parse::{ParseError, Stream};
+use crate::pick;
 use crate::planner::{prompt, PlanError, Planner};
 use crate::recording::{clean_up, Recording};
 use crate::safety::{self, Action, Classification, ModeDecision, Risk, RiskKind, Target};
@@ -255,6 +256,9 @@ pub(crate) async fn run(
     run.finish(end).await;
 }
 
+/// Longer than this and the planner is the faster one.
+const PICK_TIMEOUT: Duration = Duration::from_millis(1500);
+
 /// A click into a field did not leave the keyboard there.
 const FOCUS_MOVED: &str = "focus_moved";
 
@@ -271,12 +275,17 @@ async fn warm_up(config: &ActConfig) -> Warm {
 /// The same while the person still says what they want. The driver's first
 /// answer takes it most of a second, and a browser that nobody has read yet
 /// takes seconds to list its page. So the window is read once here. That
-/// stays on this computer, and nothing of it is kept.
+/// stays on this computer, and only the picker keeps the controls' names, in
+/// memory, until it is asked.
 pub(crate) async fn warm_ahead(config: ActConfig) -> Warm {
     std::thread::spawn(safety::prepare);
     let (mut desk, planner) = warm_up(&config).await?;
     if desk.choose(config.focus.as_ref()).await.is_ok() {
-        let _ = desk.look(false).await;
+        if let Ok(look) = desk.look(false).await {
+            if let (Some(picker), Some(text)) = (config.picker, pick::instructions(&look)) {
+                tokio::task::spawn_blocking(move || picker.0.ready(&text));
+            }
+        }
     }
     Ok((desk, planner))
 }
@@ -319,36 +328,49 @@ impl Run {
             .filter(|_| self.config.mode != Mode::Guide)
             .and_then(|task| crate::instant::instant(task));
         self.begin().await;
-        // A window that was read for nothing is the first one to plan from.
-        let mut read = None;
-        if let Some(commands) = commands {
+        let mut seen = None;
+        if commands.is_some() || self.config.mode != Mode::Guide {
+            if commands.is_none() {
+                self.planner.warm();
+            }
             let look = self.look_to_plan().await?;
-            self.instant(commands, &look).await?;
-        } else if let Some((name, other)) = self.button() {
-            let look = self.look_to_plan().await?;
-            let sure = other.is_none_or(|other| look.named(&other).is_some());
-            match look.named(&name).filter(|_| sure) {
-                Some(element) => self.press_named(element, &name, &look).await?,
-                None => read = Some(look),
+            let commands = match self.named(&look, commands.as_deref()).await? {
+                Some(element) => {
+                    self.roll().await;
+                    Some(vec![Command::Press { element }])
+                }
+                None => commands,
+            };
+            match commands {
+                Some(commands) => self.instant(commands, &look).await?,
+                // The planner gets this look then.
+                None => seen = Some((look, std::mem::take(&mut self.turn))),
             }
         }
         let mut idle = 0;
         let mut bad = 0;
         loop {
             self.limits()?;
-            self.hold().await?;
+            if self.hold().await? {
+                seen = None;
+            }
             if self.turns >= MAX_TURNS {
                 return Err(End::Finished(
                     Outcome::Limit,
                     "It stopped at its limit.".into(),
                 ));
             }
-            self.turn = StepTiming::default();
-            // The connection opens while the window is read.
-            self.planner.warm();
-            let look = match read.take() {
-                Some(look) => look,
-                None => self.look_to_plan().await?,
+            let look = match seen.take() {
+                Some((look, turn)) => {
+                    self.turn = turn;
+                    look
+                }
+                None => {
+                    self.turn = StepTiming::default();
+                    // The connection opens while the window is read.
+                    self.planner.warm();
+                    self.look_to_plan().await?
+                }
             };
             let before = (self.landed, self.steps);
             match self.turn(&look).await? {
@@ -401,14 +423,6 @@ impl Run {
         });
     }
 
-    /// The control in "click Dark", when the task is no more than that.
-    fn button(&self) -> Option<(String, Option<String>)> {
-        if self.config.mode == Mode::Guide {
-            return None;
-        }
-        crate::instant::button(&self.task)
-    }
-
     /// Starts the recording, while the first answer is on its way.
     async fn roll(&mut self) {
         if self.filming {
@@ -437,8 +451,8 @@ impl Run {
     }
 
     /// Waits while the run is paused. In Drive, a pointer that moved without
-    /// the run is the person's hand, and that pauses it too.
-    async fn hold(&mut self) -> Result<(), End> {
+    /// the run is the person's hand, and that pauses it too. True: it was.
+    async fn hold(&mut self) -> Result<bool, End> {
         let mut reason = PauseReason::Asked;
         if self.config.mode == Mode::Drive && !self.control.is_paused() {
             if let (Some(left), Some(now)) = (self.cursor, self.desk.cursor().await) {
@@ -449,7 +463,7 @@ impl Run {
             }
         }
         if !self.control.is_paused() {
-            return Ok(());
+            return Ok(false);
         }
         let since = Instant::now();
         self.emit(ActEvent::Paused { reason });
@@ -458,7 +472,7 @@ impl Run {
         // Waiting for the person does not use up the run's time.
         self.deadline += since.elapsed();
         self.cursor = None;
-        Ok(())
+        Ok(true)
     }
 
     /// The look the next plan is made from.
@@ -528,7 +542,7 @@ impl Run {
                         text.push_str(&piece);
                         // One that comes in a single piece is checked as a
                         // whole before any of it runs.
-                        if reply.streams {
+                        if reply.streams() {
                             stream.push(&piece, &mut new);
                         }
                     }
@@ -538,11 +552,11 @@ impl Run {
                     }
                     None => {
                         over = true;
-                        if !reply.streams {
+                        if !reply.streams() {
                             stream.push(&text, &mut new);
                         }
                         stream.finish(&mut new);
-                        if let Some(Err(bad)) = new.last().filter(|_| !reply.streams).cloned() {
+                        if let Some(Err(bad)) = new.last().filter(|_| !reply.streams()).cloned() {
                             new = vec![Err(bad)];
                         }
                     }
@@ -668,6 +682,8 @@ impl Run {
     /// Runs commands that needed no model. When the driver cannot do one,
     /// the planner takes over.
     async fn instant(&mut self, commands: Vec<Command>, look: &Look) -> Result<(), End> {
+        let mut summary = "Done.".to_string();
+        self.all_worked = true;
         for command in &commands {
             let before = self.landed;
             self.act(command, look).await?;
@@ -678,32 +694,94 @@ impl Run {
                 let summary = "Only you should do that.";
                 return Err(End::Finished(Outcome::Question, summary.into()));
             }
-            if self.landed == before && self.config.mode != Mode::Preview {
+            if self.config.mode == Mode::Preview {
+                continue;
+            }
+            if self.landed == before {
                 return Ok(());
+            }
+            let name = command
+                .element()
+                .and_then(|n| look.find(n))
+                .map(|e| &e.name);
+            if let Some(name) = name {
+                summary = format!("Pressed {}.", quote(name));
+                let mark = command.element().unwrap_or_default();
+                let changed = self.last.as_ref().is_none_or(|l| l.changed);
+                // A link or a tab is there to show something else. What a
+                // button's window shows then can be an error or a question.
+                let done = self.all_worked || (changed && pick::leads_on(look, mark));
+                if !done {
+                    let saw = if changed {
+                        "the window changed"
+                    } else {
+                        "nothing in the window was seen to move"
+                    };
+                    self.notes.push(format!(
+                        "{} was already pressed for this task, and {saw}. Look whether that did what they asked, with no error or question left. If it did, answer done. Do not press it again only to be sure.",
+                        quote(name)
+                    ));
+                    return Ok(());
+                }
+                if !pick::says_all(&self.task, look, mark) {
+                    self.notes.push(format!(
+                        "{} was already pressed for this task. Look what is left to do, if anything.",
+                        quote(name)
+                    ));
+                    return Ok(());
+                }
             }
         }
         let summary = if self.config.mode == Mode::Preview {
             format!("Nothing was done. {} steps planned.", self.steps)
         } else {
-            "Done.".into()
+            summary
         };
         Err(End::Finished(Outcome::Done, summary))
     }
 
-    /// Presses the control the person named. When nobody can say that it
-    /// worked, the planner looks at the window before the run is called done.
-    async fn press_named(&mut self, element: u32, name: &str, look: &Look) -> Result<(), End> {
-        self.all_worked = true;
-        let end = self.instant(vec![Command::Press { element }], look).await;
-        let done = matches!(end, Err(End::Finished(Outcome::Done, _)));
-        if !done || self.all_worked || self.config.mode == Mode::Preview {
-            return end;
+    /// The control that the task names, when it is one press.
+    async fn named(
+        &mut self,
+        look: &Look,
+        commands: Option<&[Command]>,
+    ) -> Result<Option<u32>, End> {
+        let what = match commands {
+            None => None,
+            Some([Command::Open { what }]) => Some(what),
+            Some(_) => return Ok(None),
+        };
+        if self.config.mode == Mode::Guide {
+            return Ok(None);
         }
-        self.notes.push(format!(
-            "The person named the control {}, so it was pressed already. Check in the window whether that did what they asked. If it did, answer done. Do not press it again only to be sure.",
-            crate::command::quote(name)
-        ));
-        Ok(())
+        if let Some((name, other)) = crate::instant::swap(&self.task) {
+            return Ok(look.named(&other).and_then(|_| look.named(&name)));
+        }
+        let mark = match pick::find(&self.task, look) {
+            pick::Found::One(mark) => Some(mark),
+            pick::Found::Near(near) => self.ask_picker(look, &near).await,
+            pick::Found::No => None,
+        };
+        if let (Some(_), Some(what)) = (mark, what) {
+            // "Open" means an app or a site of that name first.
+            let what = what.trim();
+            let known = web_address(what).is_some()
+                || crate::sites::site(what).is_some()
+                || self.desk.app(what).await?.is_ok();
+            if known {
+                return Ok(None);
+            }
+        }
+        Ok(mark)
+    }
+
+    async fn ask_picker(&self, look: &Look, near: &[u32]) -> Option<u32> {
+        let picker = self.config.picker.clone()?;
+        let text = pick::instructions(look)?;
+        let task = self.task.clone();
+        let asked = tokio::task::spawn_blocking(move || picker.0.pick(&text, &task));
+        let picked = tokio::time::timeout(PICK_TIMEOUT, asked).await.ok()?.ok()?;
+        pick::chosen(look, near, picked)
     }
 
     // -----------------------------------------------------------------

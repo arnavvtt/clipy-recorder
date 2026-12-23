@@ -276,7 +276,11 @@ fn command(line: &str) -> Result<Command, String> {
             text: args.text("the words")?,
         },
         "done" => Command::Done {
-            summary: args.text("a summary")?,
+            // Some models end with the bare word.
+            summary: match args.peek() {
+                None => "Done.".into(),
+                Some(_) => args.text("a summary")?,
+            },
         },
         "ask" => Command::Ask {
             question: args.text("a question")?,
@@ -510,6 +514,7 @@ mod tests {
         let bad = parse_batch("press #1\nSure, now the next one:\npress #2").unwrap_err();
         assert!(bad.to_string().contains("Sure"));
         assert!(parse_batch("done \"x\"\npress #1").is_err());
+        assert!(parse_batch("done").is_ok() && parse_batch("done it").is_err());
         assert!(parse_batch(" \n\n").is_err());
         let many = "wait 1\n".repeat(MAX_COMMANDS + 1);
         assert!(parse_batch(&many).is_err());

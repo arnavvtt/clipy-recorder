@@ -7,6 +7,7 @@
 mod cli;
 mod http;
 pub(crate) mod prompt;
+mod session;
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -43,13 +44,15 @@ pub(crate) struct Reply {
     rx: UnboundedReceiver<Result<String, PlanError>>,
     task: JoinHandle<()>,
     /// Does it arrive piece by piece? Otherwise it comes all at once.
-    pub streams: bool,
+    streams: bool,
     times: Arc<Mutex<Times>>,
 }
 
 /// How long after the question.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Times {
+    /// It came all at once, although it could have come piece by piece.
+    whole: bool,
     pub first: Option<Duration>,
     pub all: Option<Duration>,
 }
@@ -84,6 +87,11 @@ impl Reply {
         }
     }
 
+    /// Known for sure once the first piece is here.
+    pub fn streams(&self) -> bool {
+        self.streams && !lock(&self.times).whole
+    }
+
     pub fn times(&self) -> Times {
         *lock(&self.times)
     }
@@ -111,6 +119,12 @@ pub(crate) struct Sink {
 }
 
 impl Sink {
+    /// A whole answer, which is checked to its end before any of it runs.
+    fn whole(&self, text: &str) {
+        lock(&self.times).whole = true;
+        self.text(text);
+    }
+
     fn text(&self, text: &str) {
         if !text.is_empty() {
             lock(&self.times).first.get_or_insert(self.asked.elapsed());

@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 
 use super::{Message, PlanError, Reply, Role, Sink};
 use crate::config::AnthropicConfig;
+use crate::picture::to_send;
 
 const ANTHROPIC_URL: &str = "https://api.anthropic.com";
 /// Twelve command lines are far shorter. Reasoning models spend most of it.
@@ -187,7 +188,8 @@ impl Http {
         }
         let mut content = vec![json!({"type": "text", "text": m.text})];
         content.extend(m.images.iter().map(|png| {
-            let url = format!("data:image/png;base64,{}", base64(png));
+            let (kind, bytes) = to_send(png);
+            let url = format!("data:image/{kind};base64,{}", base64(&bytes));
             json!({"type": "image_url", "image_url": {"url": url}})
         }));
         json!({"role": role, "content": content})
@@ -224,13 +226,14 @@ pub(super) fn base64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
-/// Text and PNG blocks in Anthropic's form, which the `claude` command line
+/// Text and picture blocks in Anthropic's form, which the `claude` command line
 /// tool reads too.
 pub(super) fn anthropic_message(m: &Message) -> Value {
     let mut content = vec![json!({"type": "text", "text": m.text})];
     content.extend(m.images.iter().map(|png| {
+        let (kind, bytes) = to_send(png);
         json!({"type": "image", "source": {
-            "type": "base64", "media_type": "image/png", "data": base64(png)}})
+            "type": "base64", "media_type": format!("image/{kind}"), "data": base64(&bytes)}})
     }));
     let role = if m.role == Role::Person {
         "user"

@@ -19,6 +19,7 @@
 //! "Allow" on the confirm card counts only for a press of the person's own
 //! mouse on it. "Don't allow", Stop, silence and any doubt mean no.
 
+mod on_device;
 pub(crate) mod overlay;
 pub(crate) mod settings;
 pub(crate) mod watch;
@@ -209,6 +210,7 @@ fn run_config(
     config.record = !stored.skip_recording;
     config.may_come_forward = stored.drive_allowed;
     config.system_open = !made_up();
+    config.picker = on_device::picker();
     // The made-up run brings its own window, with a name for the card.
     config.focus = target
         .filter(|_| !made_up())

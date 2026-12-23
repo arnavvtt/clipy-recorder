@@ -69,7 +69,11 @@ pub(crate) struct Look {
     /// Do the controls' places make sense? Some toolkits report all of them
     /// in one corner.
     pub placed: bool,
+    /// The driver does not vouch for the whole list. It never does for a web
+    /// page.
     pub truncated: bool,
+    /// The driver stopped before the end of the list.
+    pub cut: bool,
     pub shot: Option<Shot>,
     pub at: Instant,
 }
@@ -192,6 +196,7 @@ impl Look {
             dialog: None,
             placed: true,
             truncated: false,
+            cut: false,
             shot: None,
             at: Instant::now(),
         }
@@ -339,6 +344,7 @@ impl Look {
             texts,
             dialog,
             placed,
+            cut: data["truncated"].as_bool() == Some(true),
             truncated: data["truncated"].as_bool() == Some(true)
                 || data["elements_complete"].as_bool() == Some(false),
             shot,
@@ -358,7 +364,7 @@ impl Look {
             s.split_whitespace().collect::<Vec<_>>().join(" ")
         };
         let want = plain(name);
-        if want.is_empty() || self.truncated {
+        if want.is_empty() || self.cut {
             return None;
         }
         let mut hits = self
@@ -515,18 +521,19 @@ impl Look {
         row
     }
 
+    /// None when its place is not known.
+    pub fn in_view(&self, e: &Element) -> Option<bool> {
+        let b = self.window.bounds;
+        self.frame(e)
+            .map(|f| f.x < b.x + b.w && f.y < b.y + b.h && f.x + f.w > b.x && f.y + f.h > b.y)
+    }
+
     /// The controls that fit into one look, in tree order. When there are too
     /// many, those in view go first: a dialog is often the last in the tree.
     fn listed(&self) -> Vec<&Element> {
-        let b = self.window.bounds;
-        let in_view = |e: &Element| {
-            self.frame(e).is_none_or(|f| {
-                f.x < b.x + b.w && f.y < b.y + b.h && f.x + f.w > b.x && f.y + f.h > b.y
-            })
-        };
         let mut picked: Vec<usize> = (0..self.elements.len()).collect();
         if picked.len() > MAX_ROWS {
-            picked.sort_by_key(|&i| !in_view(&self.elements[i]));
+            picked.sort_by_key(|&i| self.in_view(&self.elements[i]) == Some(false));
             picked.truncate(MAX_ROWS);
             picked.sort_unstable();
         }

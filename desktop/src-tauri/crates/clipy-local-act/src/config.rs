@@ -1,5 +1,6 @@
 //! What a run needs to know before it starts.
 
+use crate::pick::Picker;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -158,6 +159,8 @@ pub struct ActConfig {
     /// Mac: apps and pages are opened by the system itself, which takes no
     /// time, and a task that is only that needs no driver. Off in tests.
     pub system_open: bool,
+    /// A small model on this computer for tasks that are one press.
+    pub picker: Option<Picker>,
 }
 
 /// Can this computer do that?
@@ -179,6 +182,7 @@ impl ActConfig {
             ffmpeg: None,
             may_come_forward: false,
             system_open: false,
+            picker: None,
         }
     }
 }

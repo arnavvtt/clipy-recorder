@@ -21,6 +21,7 @@ fake = []
 clipy-local-moments = { path = "../clipy-local-moments" }
 base64 = "0.22"
 flate2 = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
 png = "0.18"
 regex = "1"

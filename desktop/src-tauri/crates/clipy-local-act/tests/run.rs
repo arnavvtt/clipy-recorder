@@ -6,8 +6,8 @@ mod common;
 use std::time::{Duration, Instant};
 
 use clipy_local_act::{
-    prepare, start, ActEvent, AnthropicConfig, Mode, Outcome, PauseReason, RecordingScope, Shape,
-    StepStatus,
+    prepare, start, ActEvent, AnthropicConfig, Mode, Outcome, PauseReason, Picker, Picks,
+    RecordingScope, Shape, StepStatus,
 };
 use common::{collect, control, openai, steps, window, Screen};
 use serde_json::{json, Value};
@@ -314,7 +314,7 @@ async fn a_button_without_a_name_is_asked_about() {
 async fn a_yes_lets_it_through_once() {
     let screen = Screen::new(form(0));
     let config = screen.script(Mode::Background, &["press #3", "done \"ok\""]);
-    let (handle, mut events) = start("Send it".into(), config);
+    let (handle, mut events) = start("Tell them".into(), config);
     let seen = collect(&handle, &mut events, Some(true)).await;
     assert_eq!(steps(&seen), ["press done"]);
     assert_eq!(screen.acts().len(), 1);
@@ -686,7 +686,7 @@ async fn presses_a_control_by_its_name() {
     let screen = Screen::new(state);
     let (handle, mut events) = start("Click Next.".into(), screen.script(Mode::Background, &[]));
     let seen = collect(&handle, &mut events, None).await;
-    assert_eq!(finished(&seen), (Outcome::Done, "Done.".into()));
+    assert_eq!(finished(&seen), (Outcome::Done, "Pressed \"Next\".".into()));
     assert_eq!(steps(&seen), ["press done"]);
     assert!(!seen.contains(&ActEvent::Thinking));
 
@@ -1253,4 +1253,100 @@ async fn what_was_prepared_for_another_mode_is_not_used() {
     let seen = collect(&handle, &mut events, None).await;
     assert_eq!(steps(&seen), ["press planned"]);
     assert!(screen.acts().is_empty());
+}
+
+/// Answers the same number each time and counts the questions.
+struct Says(u32, std::sync::atomic::AtomicU32);
+
+impl Picks for Says {
+    fn ready(&self, _: &str) {}
+    fn pick(&self, instructions: &str, _: &str) -> Option<u32> {
+        assert!(!instructions.contains("Ada"), "a value was in the list");
+        self.1.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Some(self.0)
+    }
+}
+
+#[tokio::test]
+async fn a_control_the_task_names_is_pressed_without_a_model() {
+    let rows = json!([
+        control("link", "Next", 0),
+        control("push button", "Send", 1)
+    ]);
+    let state = |black| json!({"windows": [window(5, "Forms", "Form", rows.clone(), black)], "cursor": {"x": 1, "y": 1}});
+    let screen = Screen::new(then(state(0), "click", state(60)));
+    let config = screen.script(Mode::Background, &[]);
+    let (handle, mut events) = start("Click the Next link".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen), (Outcome::Done, "Pressed \"Next\".".into()));
+    assert_eq!(steps(&seen), ["press done"]);
+    assert!(!seen.contains(&ActEvent::Thinking));
+    assert!(matches!(
+        seen.last(),
+        Some(ActEvent::Finished { video: Some(_), .. })
+    ));
+    assert_eq!(screen.acts().len(), 1);
+}
+
+#[tokio::test]
+async fn a_named_control_passes_the_gate_like_any_other() {
+    let screen = Screen::new(form(0));
+    let config = screen.script(Mode::Background, &[]);
+    let (handle, mut events) = start("press send".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(finished(&seen), (Outcome::Stopped, "Not done.".into()));
+    assert!(screen.acts().is_empty());
+}
+
+#[tokio::test]
+async fn a_press_that_moved_nothing_goes_on_with_the_model() {
+    let screen = Screen::new(form(0));
+    let config = screen.script(Mode::Background, &["ask \"Which one?\""]);
+    let (handle, mut events) = start("click next".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen), (Outcome::Question, "Which one?".into()));
+    assert_eq!(screen.acts().len(), 1);
+}
+
+#[tokio::test]
+async fn after_a_button_a_changed_window_can_be_an_error() {
+    let screen = Screen::new(then(form(0), "click", form(60)));
+    let config = screen.script(Mode::Background, &["ask \"It wants a name. Which?\""]);
+    let (handle, mut events) = start("click next".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(steps(&seen), ["press done"]);
+    assert_eq!(screen.acts().len(), 1);
+    assert_eq!(
+        finished(&seen),
+        (Outcome::Question, "It wants a name. Which?".into())
+    );
+}
+
+#[tokio::test]
+async fn the_small_model_decides_only_when_the_words_nearly_fit() {
+    let rows = json!([
+        control("text box", "Name", 0),
+        control("link", "New time entry", 1),
+        control("push button", "Send", 2),
+    ]);
+    let state = |black| json!({"windows": [window(5, "Forms", "Form", rows.clone(), black)], "cursor": {"x": 1, "y": 1}});
+    for (task, says, asked, summary) in [
+        ("create new time entry", 2, 1, "Pressed \"New time entry\"."),
+        // It means another one than the words do.
+        ("create new time entry", 3, 1, "By the model."),
+        ("make me a sandwich", 2, 0, "By the model."),
+    ] {
+        let screen = Screen::new(then(state(0), "click", state(60)));
+        let mut config = screen.script(Mode::Background, &["done \"By the model.\""]);
+        let picks = std::sync::Arc::new(Says(says, Default::default()));
+        config.picker = Some(Picker(picks.clone()));
+        let (handle, mut events) = start(task.into(), config);
+        let seen = collect(&handle, &mut events, None).await;
+        assert_eq!(finished(&seen).1, summary, "{task}");
+        assert_eq!(
+            picks.1.load(std::sync::atomic::Ordering::SeqCst),
+            asked,
+            "{task}"
+        );
+    }
 }

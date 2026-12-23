@@ -22,6 +22,7 @@ mod history;
 mod instant;
 mod look;
 mod parse;
+mod pick;
 mod picture;
 mod planner;
 mod recording;
@@ -40,6 +41,7 @@ pub use event::{
 };
 pub use instant::instant;
 pub use parse::{parse_batch, parse_keys, parse_line, ParseError};
+pub use pick::{Picker, Picks};
 
 /// The model provider types `PlannerConfig::OpenAi` takes.
 pub use clipy_local_moments::{Preset, ProviderConfig};
@@ -89,7 +91,7 @@ fn made_for(config: &ActConfig) -> String {
 }
 
 /// Gets everything ready for a run with this configuration. It reads the
-/// window once, on this computer, and tells no model anything.
+/// window once and tells nobody outside this computer anything.
 pub fn prepare(config: ActConfig) -> Prepared {
     let (waits, given) = oneshot::channel::<Given>();
     let made_for = made_for(&config);

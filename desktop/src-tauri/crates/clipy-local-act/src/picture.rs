@@ -14,6 +14,30 @@ const STEP: u8 = 24;
 /// picture this wide.
 const CARET: (usize, usize) = (6, 200);
 
+/// Sharp enough to read small text.
+const QUALITY: u8 = 80;
+
+/// What a model is sent: its type and the bytes. Most of the wait for an
+/// answer was the picture going up, and a JPEG is about a third of the PNG.
+pub(crate) fn to_send(png: &[u8]) -> (&'static str, Vec<u8>) {
+    let jpeg = Pixels::decode(png).and_then(|p| {
+        let mut out = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, QUALITY)
+            .encode(
+                &p.rgb,
+                p.w as u32,
+                p.h as u32,
+                image::ExtendedColorType::Rgb8,
+            )
+            .ok()?;
+        Some(out)
+    });
+    match jpeg {
+        Some(jpeg) if jpeg.len() < png.len() => ("jpeg", jpeg),
+        _ => ("png", png.to_vec()),
+    }
+}
+
 impl Pixels {
     pub fn decode(png: &[u8]) -> Option<Pixels> {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(png));
@@ -153,6 +177,22 @@ mod tests {
         assert!(a.same_around(&b, 40, 40) && !a.same_around(&b, 130, 45));
         assert!(!a.same_around(&b, 500, 45));
         assert_eq!(b.crop(190, 95, 30, 10).w, 10);
+    }
+
+    #[test]
+    fn a_picture_goes_out_as_whichever_is_smaller() {
+        let mut busy = Pixels::blank(200, 200);
+        for (i, v) in busy.rgb.iter_mut().enumerate() {
+            *v = ((i * i) / 97 % 60) as u8 + 100;
+        }
+        let png = busy.encode().unwrap();
+        let (kind, sent) = to_send(&png);
+        assert_eq!((kind, &sent[..2]), ("jpeg", &[0xff, 0xd8][..]));
+        assert!(sent.len() < png.len());
+
+        let plain = Pixels::blank(200, 200).encode().unwrap();
+        assert_eq!(to_send(&plain), ("png", plain.clone()));
+        assert_eq!(to_send(b"png"), ("png", b"png".to_vec()));
     }
 
     #[test]

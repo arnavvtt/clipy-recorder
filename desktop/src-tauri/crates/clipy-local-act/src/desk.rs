@@ -19,7 +19,7 @@ use crate::sites::{plain, site};
 /// second a busy computer gets a list with the end missing.
 const READ_BUDGET: Duration = Duration::from_secs(5);
 /// The driver stops at 250 by itself, which is less than many web pages have.
-const MAX_CONTROLS: u32 = 1000;
+const MAX_CONTROLS: u32 = 2000;
 /// The driver's own pointer picture is a window too.
 const OVERLAY: &str = "Cua.AgentCursorOverlay";
 /// Width of the pictures that are only compared.

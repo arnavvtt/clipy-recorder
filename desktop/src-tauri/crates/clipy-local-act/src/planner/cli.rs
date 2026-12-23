@@ -7,15 +7,19 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{Mutex, OnceCell};
+use tokio::task::JoinHandle;
 
 use super::http::anthropic_message;
+use super::session::{Session, Trouble};
 use super::{Message, PlanError, Reply, Role, Sink};
 use crate::config::find_program;
+use crate::picture::to_send;
 
 /// Everything in `codex` that is or brings a tool. Which of them a version
 /// knows is asked, because it refuses names that it does not know.
@@ -40,8 +44,40 @@ const CODEX_TOOLS: &[&str] = &[
     "view_image",
 ];
 
+/// Not tools, but the bulk of every question. Versions that do not know one
+/// go on without it.
+const CODEX_LEAN: &[&str] = &[
+    "agents.enabled=false",
+    "cloud.skills.enabled=false",
+    "include_apps_instructions=false",
+    "include_collaboration_mode_instructions=false",
+    "include_environment_context=false",
+    "include_permissions_instructions=false",
+    "project_doc_max_bytes=0",
+    "skills.bundled.enabled=false",
+    "skills.include_instructions=false",
+    "tools.experimental_request_user_input.enabled=false",
+    "tools.update_plan.enabled=false",
+];
+
+/// What is asked of `codex` once.
+pub(super) struct Known {
+    /// Every tool this version knows.
+    pub switches: Vec<String>,
+    /// The settings that turn them off, for the command line.
+    pub set: Vec<String>,
+    /// None: this version does not tell.
+    pub models: Option<Vec<Model>>,
+}
+
+pub(super) struct Model {
+    pub name: String,
+    pub listed: bool,
+    pub least_effort: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Tool {
+pub(super) enum Tool {
     Claude,
     Codex,
 }
@@ -55,14 +91,32 @@ pub(crate) struct Cli {
     dir: Arc<tempfile::TempDir>,
     /// A process that is up and waits for its message.
     ready: Option<Running>,
-    /// The switches that turn every tool of `codex` off.
-    switches: Arc<OnceLock<Vec<String>>>,
+    known: Arc<OnceCell<Known>>,
+    session: Arc<Mutex<Open>>,
+    /// Opens it.
+    opening: Option<JoinHandle<()>>,
+}
+
+/// `codex` with its one process for the whole run.
+enum Open {
+    NotYet,
+    Up(Box<Session>),
+    /// It could not be used, or broke. Every answer gets a process of its own.
+    Never,
+}
+
+impl Drop for Cli {
+    fn drop(&mut self) {
+        if let Some(opening) = &self.opening {
+            opening.abort();
+        }
+    }
 }
 
 /// A process and what it started, ended together when this is dropped.
-struct Running {
-    child: Child,
-    stdin: Option<ChildStdin>,
+pub(super) struct Running {
+    pub child: Child,
+    pub stdin: Option<ChildStdin>,
 }
 
 impl Drop for Running {
@@ -86,7 +140,7 @@ impl Drop for Running {
     }
 }
 
-fn failed(tool: Tool) -> PlanError {
+pub(super) fn failed(tool: Tool) -> PlanError {
     let (name, command) = match tool {
         Tool::Claude => ("Claude Code", "claude"),
         Tool::Codex => ("Codex", "codex"),
@@ -96,7 +150,7 @@ fn failed(tool: Tool) -> PlanError {
     ))
 }
 
-fn has_tools(name: &str) -> PlanError {
+pub(super) fn has_tools(name: &str) -> PlanError {
     PlanError(format!(
         "This version of {name} cannot be run without its own tools, so it was not used. Update it, or pick another model."
     ))
@@ -148,13 +202,33 @@ impl Cli {
             system,
             dir: Arc::new(dir),
             ready: None,
-            switches: Arc::default(),
+            known: Arc::default(),
+            session: Arc::new(Mutex::new(Open::NotYet)),
+            opening: None,
         })
     }
 
     pub fn warm(&mut self) {
-        if self.tool == Tool::Claude && self.ready.is_none() {
-            self.ready = self.start_claude().ok();
+        match self.tool {
+            Tool::Claude if self.ready.is_none() => self.ready = self.start_claude().ok(),
+            Tool::Codex if self.opening.is_none() => {
+                let codex = self.codex_turn();
+                self.opening = Some(tokio::spawn(async move {
+                    codex.open(&mut *codex.session.lock().await).await;
+                }));
+            }
+            _ => {}
+        }
+    }
+
+    fn codex_turn(&self) -> Codex {
+        Codex {
+            program: self.program.clone(),
+            model: self.model.clone(),
+            system: self.system.clone(),
+            dir: Arc::clone(&self.dir),
+            known: Arc::clone(&self.known),
+            session: Arc::clone(&self.session),
         }
     }
 
@@ -202,25 +276,17 @@ impl Cli {
                 })
             }
             Tool::Codex => {
-                let mut message = flat(messages);
-                message.text = format!("{}\n\n{}", self.system, message.text);
-                let turn = Codex {
-                    program: self.program.clone(),
-                    model: self.model.clone(),
-                    dir: Arc::clone(&self.dir),
-                    switches: Arc::clone(&self.switches),
-                };
-                Reply::spawn(
-                    false,
-                    move |sink| async move { turn.run(message, sink).await },
-                )
+                let codex = self.codex_turn();
+                Reply::spawn(true, move |sink| async move {
+                    codex.answer(messages, sink).await
+                })
             }
         }
     }
 }
 
 /// Neither tool takes a finished conversation, so it goes in as one message.
-fn flat(messages: Vec<Message>) -> Message {
+pub(super) fn flat(messages: Vec<Message>) -> Message {
     let last = messages.len().saturating_sub(1);
     let mut all = Message {
         role: Role::Person,
@@ -241,7 +307,7 @@ fn flat(messages: Vec<Message>) -> Message {
     all
 }
 
-fn start(program: &Path, args: &[String], dir: &Path) -> std::io::Result<Running> {
+pub(super) fn start(program: &Path, args: &[String], dir: &Path) -> std::io::Result<Running> {
     let mut command = Command::new(program);
     command
         .args(args)
@@ -332,39 +398,133 @@ async fn claude(mut running: Running, line: String, sink: Sink) -> Result<(), Pl
 struct Codex {
     program: PathBuf,
     model: Option<String>,
+    system: String,
     dir: Arc<tempfile::TempDir>,
-    switches: Arc<OnceLock<Vec<String>>>,
+    known: Arc<OnceCell<Known>>,
+    session: Arc<Mutex<Open>>,
 }
 
 impl Codex {
-    /// Every tool this version knows, switched off. An answer that does not
-    /// even list the shell means that nothing is known about it.
-    async fn switches(&self) -> Result<Vec<String>, PlanError> {
-        if let Some(known) = self.switches.get() {
-            return Ok(known.clone());
+    async fn open(&self, session: &mut Open) {
+        if !matches!(session, Open::NotYet) {
+            return;
         }
-        let gone = || failed(Tool::Codex);
-        let args = ["features".to_string(), "list".to_string()];
-        let mut running = start(&self.program, &args, self.dir.path()).map_err(|_| gone())?;
-        drop(running.stdin.take());
-        let out = running.child.stdout.take().ok_or_else(gone)?;
-        let mut lines = BufReader::new(out).lines();
-        let mut names = Vec::new();
-        while let Ok(Some(line)) = lines.next_line().await {
-            names.extend(line.split_whitespace().next().map(str::to_string));
-        }
-        if !names.iter().any(|n| n == "shell_tool") {
-            return Err(has_tools("Codex"));
-        }
-        let switches: Vec<String> = CODEX_TOOLS
-            .iter()
-            .filter(|t| names.iter().any(|n| n == *t))
-            .flat_map(|t| ["-c".to_string(), format!("features.{t}=false")])
-            .collect();
-        Ok(self.switches.get_or_init(|| switches).clone())
+        let up = match self.known().await {
+            Ok(known) => {
+                let model = self.model.clone();
+                Session::open(&self.program, self.dir.path(), known, model, &self.system).await
+            }
+            Err(_) => None,
+        };
+        *session = up.map_or(Open::Never, |up| Open::Up(Box::new(up)));
     }
 
-    async fn run(self, message: Message, sink: Sink) -> Result<(), PlanError> {
+    async fn answer(mut self, messages: Vec<Message>, sink: Sink) -> Result<(), PlanError> {
+        let session = Arc::clone(&self.session);
+        let mut session = session.lock().await;
+        self.open(&mut session).await;
+        if let Open::Up(up) = &mut *session {
+            let trouble = match up.ask(messages.clone(), &sink).await {
+                Ok(()) => return Ok(()),
+                Err(trouble) => trouble,
+            };
+            self.model = up.model.clone();
+            *session = Open::Never;
+            if let Trouble::Tell(why) = trouble {
+                return Err(why);
+            }
+        }
+        let mut message = flat(messages);
+        message.text = format!("{}\n\n{}", self.system, message.text);
+        self.exec(message, sink).await
+    }
+
+    /// An answer that does not even list the shell means that nothing is
+    /// known about it.
+    async fn known(&self) -> Result<&Known, PlanError> {
+        let ask = || async {
+            let (features, models) =
+                tokio::join!(self.output(&["features", "list"]), self.models());
+            let names: Vec<&str> = features
+                .lines()
+                .filter_map(|l| l.split_whitespace().next())
+                .collect();
+            if !names.contains(&"shell_tool") {
+                return Err(has_tools("Codex"));
+            }
+            let switches: Vec<String> = CODEX_TOOLS
+                .iter()
+                .filter(|t| names.contains(t))
+                .map(|t| t.to_string())
+                .collect();
+            let mut set: Vec<String> = [
+                "approval_policy=\"never\"".to_string(),
+                "web_search=\"disabled\"".to_string(),
+            ]
+            .into_iter()
+            .chain(switches.iter().map(|t| format!("features.{t}=false")))
+            .chain(CODEX_LEAN.iter().map(|s| s.to_string()))
+            .collect();
+            let models = models.map(|(file, models)| {
+                set.push(format!("model_catalog_json={}", json!(file)));
+                models
+            });
+            Ok(Known {
+                switches,
+                set: set.into_iter().flat_map(|s| ["-c".into(), s]).collect(),
+                models,
+            })
+        };
+        self.known.get_or_try_init(ask).await
+    }
+
+    async fn output(&self, args: &[&str]) -> String {
+        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
+        let mut text = String::new();
+        if let Ok(mut running) = start(&self.program, &args, self.dir.path()) {
+            drop(running.stdin.take());
+            if let Some(mut out) = running.child.stdout.take() {
+                let _ = out.read_to_string(&mut text).await;
+            }
+        }
+        text
+    }
+
+    /// The models of the person's plan, and a file with the same list in
+    /// which none brings tools. A model can have some that no switch turns
+    /// off, and one that has them tries to use them.
+    async fn models(&self) -> Option<(String, Vec<Model>)> {
+        let text = self.output(&["debug", "models"]).await;
+        let mut list: Value = serde_json::from_str(&text).ok()?;
+        let mut models = Vec::new();
+        for model in list["models"].as_array_mut()? {
+            models.push(Model {
+                name: model["slug"].as_str()?.to_string(),
+                listed: model["visibility"] == "list",
+                // From the least to the most.
+                least_effort: model["supported_reasoning_levels"][0]["effort"]
+                    .as_str()
+                    .map(String::from),
+            });
+            let model = model.as_object_mut()?;
+            model.remove("tool_mode");
+            for (key, none) in [
+                ("apply_patch_tool_type", Value::Null),
+                ("experimental_supported_tools", json!([])),
+                ("multi_agent_version", Value::Null),
+                ("shell_type", json!("disabled")),
+                ("supports_search_tool", json!(false)),
+            ] {
+                model.insert(key.into(), none);
+            }
+        }
+        let file = self.dir.path().join("models.json");
+        std::fs::write(&file, list.to_string()).ok()?;
+        Some((file.to_str()?.to_string(), models))
+    }
+
+    /// A process for this one answer.
+    async fn exec(self, message: Message, sink: Sink) -> Result<(), PlanError> {
         let gone = || failed(Tool::Codex);
         let mut args: Vec<String> = [
             "exec",
@@ -376,24 +536,21 @@ impl Codex {
             "--ignore-rules",
             "--sandbox",
             "read-only",
-            "-c",
-            "approval_policy=\"never\"",
-            "-c",
-            "web_search=\"disabled\"",
         ]
         .map(String::from)
         .to_vec();
-        args.extend(self.switches().await?);
+        args.extend_from_slice(&self.known().await?.set);
         if let Some(model) = &self.model {
             args.extend(["--model".into(), model.clone()]);
         }
         let mut files = Vec::new();
         for png in &message.images {
+            let (kind, bytes) = to_send(png);
             let file = tempfile::Builder::new()
-                .suffix(".png")
+                .suffix(&format!(".{kind}"))
                 .tempfile_in(self.dir.path())
                 .map_err(|_| gone())?;
-            std::fs::write(file.path(), png).map_err(|_| gone())?;
+            std::fs::write(file.path(), bytes).map_err(|_| gone())?;
             args.extend(["-i".into(), file.path().display().to_string()]);
             files.push(file);
         }
@@ -413,7 +570,7 @@ impl Codex {
             match event["type"].as_str() {
                 Some("turn.completed") => {
                     write.abort();
-                    sink.text(&answer.ok_or_else(gone)?);
+                    sink.whole(&answer.ok_or_else(gone)?);
                     return Ok(());
                 }
                 Some("turn.failed" | "error") => return Err(gone()),
@@ -437,11 +594,11 @@ impl Codex {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::time::Duration;
 
-    fn tool(script: &str) -> (tempfile::TempDir, PathBuf) {
+    pub fn tool(script: &str) -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("tool");
         std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
@@ -462,7 +619,7 @@ mod tests {
         ]
     }
 
-    async fn collect(mut reply: Reply) -> Result<String, PlanError> {
+    pub async fn collect(mut reply: Reply) -> Result<String, PlanError> {
         let mut out = String::new();
         while let Some(piece) = reply.next().await {
             out += &piece?;
@@ -505,6 +662,7 @@ echo '{"type":"result","is_error":false,"result":"press #1"}'"#,
 
     const CODEX: &str = r##"if [ "$1" = features ]; then
 echo 'shell_tool stable true'; echo 'apps stable true'; echo 'other stable true'; exit; fi
+[ "$1" = exec ] || exit 2
 cat > "$0.in"; printf '%s\n' "$@" > "$0.args"
 "##;
 
