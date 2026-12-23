@@ -39,7 +39,7 @@ enum DiskUpload {
     Recovery,
     LocalTake {
         take_id: String,
-        name: Option<String>,
+        name: Option<crate::upload::RecordingName>,
         /// Set by the take's Cancel, possibly before this upload owns the
         /// controller; read once it does.
         cancel_requested: Arc<std::sync::atomic::AtomicBool>,
@@ -1826,7 +1826,7 @@ impl RecordingController {
         bearer: String,
         file_path: PathBuf,
         take_id: String,
-        name: Option<String>,
+        name: Option<crate::upload::RecordingName>,
         cancel_requested: Arc<std::sync::atomic::AtomicBool>,
     ) -> Result<ShareLinkDto> {
         self.upload_from_disk(
@@ -4602,7 +4602,7 @@ fn spawn_encoder_self_check<R: Runtime + 'static>(
     }
 }
 
-fn probe_mp4_duration_ms(path: &std::path::Path) -> Option<u64> {
+pub(crate) fn probe_mp4_duration_ms(path: &std::path::Path) -> Option<u64> {
     // The user-facing Studio timeline must match the finalized MP4, not
     // wall-clock stop latency. FFmpeg reports container duration in
     // AV_TIME_BASE units.

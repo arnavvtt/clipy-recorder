@@ -38,6 +38,7 @@ pub struct LibraryRow {
     stage: String,
     message: String,
     updated_at_ms: u64,
+    recorded_at_ms: u64,
     bytes: u64,
     kept: bool,
     expires_at_ms: Option<u64>,
@@ -228,6 +229,7 @@ fn row(status: super::Status) -> LibraryRow {
         stage: status.stage,
         message: status.message,
         updated_at_ms: status.updated_at_ms,
+        recorded_at_ms: status.recorded_at_ms,
         bytes: status.bytes,
         kept: status.kept,
         expires_at_ms: status.expires_at_ms,
@@ -239,7 +241,13 @@ fn row(status: super::Status) -> LibraryRow {
 pub async fn list_local_library(app: AppHandle) -> Result<Vec<LibraryRow>, String> {
     // A pass stats every file and the window polls it: off the main thread.
     tauri::async_runtime::spawn_blocking(move || {
-        super::sweep(&app).map(|listing| listing.recordings.into_iter().map(row).collect::<Vec<_>>())
+        super::sweep(&app).map(|listing| {
+            let mut rows: Vec<_> = listing.recordings.into_iter().map(row).collect();
+            // The page groups takes under the day they were made, so a retry
+            // must not move an old take to the top.
+            rows.sort_by_key(|row| std::cmp::Reverse(row.recorded_at_ms));
+            rows
+        })
     })
     .await
     .map_err(|e| e.to_string())?

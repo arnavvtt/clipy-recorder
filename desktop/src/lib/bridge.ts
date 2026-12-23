@@ -2468,7 +2468,10 @@ export interface LocalLibraryRowDto {
   id: string;
   stage: string;
   message: string;
+  /** Moves with every processing stage; show `recordedAtMs` instead. */
   updatedAtMs: number;
+  /** When the recording was made, as the viewer shows it. */
+  recordedAtMs: number;
   bytes: number;
   kept: boolean;
   expiresAtMs: number | null;

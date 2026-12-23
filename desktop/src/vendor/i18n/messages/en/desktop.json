@@ -2275,8 +2275,8 @@
       "favorites": "Favorites"
     },
     "elapsed": "{unit, select, now {now} m {{count}m} h {{count}h} other {{count}d}}",
-    "elapsedAgo": "{unit, select, now {now ago} m {{count}m ago} h {{count}h ago} other {{count}d ago}}",
-    "copiedAgo": "copied {unit, select, now {now ago} m {{count}m ago} h {{count}h ago} other {{count}d ago}}",
+    "elapsedAgo": "{unit, select, now {just now} m {{count}m ago} h {{count}h ago} other {{count}d ago}}",
+    "copiedAgo": "copied {unit, select, now {just now} m {{count}m ago} h {{count}h ago} other {{count}d ago}}",
     "imageLabel": "Image ({width}×{height})",
     "kinds": {
       "image": "Image",

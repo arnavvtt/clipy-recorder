@@ -390,7 +390,7 @@ export default function Viewer() {
     try {
       const saved = await saveLocalRecordingVideo(
         recording.id,
-        suggestedName({ title: recording.title ?? null, updatedAtMs: recording.recordedAtMs || Date.now() }),
+        suggestedName({ title: recording.title ?? null, recordedAtMs: recording.recordedAtMs || Date.now() }),
       );
       setSaveState(saved ? "saved" : "idle");
       if (saved) {
@@ -412,7 +412,7 @@ export default function Viewer() {
     try {
       const saved = await exportLocalRecordingZip(
         recording.id,
-        suggestedName({ title: recording.title ?? null, updatedAtMs: recording.recordedAtMs || Date.now() }),
+        suggestedName({ title: recording.title ?? null, recordedAtMs: recording.recordedAtMs || Date.now() }),
       );
       setZipState(saved ? "exported" : "idle");
       if (saved) {
@@ -810,6 +810,9 @@ export default function Viewer() {
                 <div className="mb-3 flex items-center gap-1.5 rounded-lg border border-subtle bg-row/60 px-2.5 py-1.5 focus-within:border-sheet-link">
                   <input
                     type="search"
+                    autoCorrect="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onKeyDown={(e) => {

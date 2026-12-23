@@ -35,12 +35,12 @@ describe("suggestedName", () => {
   const at = new Date(2026, 11, 1, 9, 5).getTime();
 
   it("leads with the title and ends with a sortable date", () => {
-    expect(suggestedName({ title: "  Checkout bug ", updatedAtMs: at })).toBe("Checkout bug 2026-12-01 09.05");
+    expect(suggestedName({ title: "  Checkout bug ", recordedAtMs: at })).toBe("Checkout bug 2026-12-01 09.05");
   });
 
   it("falls back to a readable name without a title", () => {
-    expect(suggestedName({ title: null, updatedAtMs: at })).toBe("Clipy recording 2026-12-01 09.05");
-    expect(suggestedName({ title: "   ", updatedAtMs: at })).toBe("Clipy recording 2026-12-01 09.05");
+    expect(suggestedName({ title: null, recordedAtMs: at })).toBe("Clipy recording 2026-12-01 09.05");
+    expect(suggestedName({ title: "   ", recordedAtMs: at })).toBe("Clipy recording 2026-12-01 09.05");
   });
 });
 

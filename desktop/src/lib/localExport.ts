@@ -9,8 +9,8 @@
  * is one, then a sortable date, so three recordings sent together are three
  * different files. Rust makes it safe as a file name.
  */
-export function suggestedName(row: { title: string | null; updatedAtMs: number }): string {
-  const d = new Date(row.updatedAtMs);
+export function suggestedName(row: { title: string | null; recordedAtMs: number }): string {
+  const d = new Date(row.recordedAtMs);
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}.${pad(d.getMinutes())}`;
   return `${row.title?.trim() || "Clipy recording"} ${stamp}`;

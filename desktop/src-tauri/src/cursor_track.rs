@@ -1255,7 +1255,14 @@ fn poll_loop(
                         #[cfg(target_os = "macos")]
                         let admitted = evidence_scope
                             .as_mut()
-                            .is_none_or(|scope| scope.admits_press(pos.0, pos.1));
+                            .is_none_or(|scope| scope.admits_press(pos.0, pos.1))
+                            && !press_lands_on_controls(
+                                &listed_windows_front_to_back(),
+                                CONTROLS_WINDOW.load(std::sync::atomic::Ordering::SeqCst),
+                                i64::from(std::process::id()),
+                                f64::from(pos.0),
+                                f64::from(pos.1),
+                            );
                         #[cfg(target_os = "linux")]
                         let admitted = linux_scope
                             .as_mut()
@@ -2160,14 +2167,11 @@ fn topmost_foreign_owner(
 ) -> Option<i64> {
     let window = windows
         .iter()
-        .filter(|window| window.alpha > 0.0)
+        .filter(|window| window.alpha > 0.0 && window.layer != CURSOR_WINDOW_LEVEL)
         .filter(|window| {
             !(window.owner_pid == own_pid && own_click_through.contains(&window.number))
         })
-        .find(|window| {
-            let (left, top, width, height) = window.bounds;
-            x >= left && x < left + width && y >= top && y < top + height
-        })?;
+        .find(|window| window.contains(x, y))?;
     (window.owner_pid != own_pid).then_some(window.owner_pid)
 }
 
@@ -2953,12 +2957,75 @@ struct ListedWindow {
     bounds: (f64, f64, f64, f64),
 }
 
+impl ListedWindow {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        let (left, top, width, height) = self.bounds;
+        x >= left && x < left + width && y >= top && y < top + height
+    }
+}
+
+/// `kCGCursorWindowLevel`. While one window is being captured, macOS 27 lists
+/// the pointer itself as a Window Server window at this level. It sits under
+/// every press and takes none of them.
+const CURSOR_WINDOW_LEVEL: i64 = 2_147_483_630;
+
+/// The recording controls' window number (0: not known), so a press on Stop
+/// or Pause is not kept as something the person did in the recording.
+#[cfg(target_os = "macos")]
+static CONTROLS_WINDOW: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Learns the controls' window number. AppKit gives a window its number when
+/// it is first shown, so this runs once the controls are on screen.
+#[cfg(target_os = "macos")]
+pub(crate) fn note_controls_window<R: tauri::Runtime>(window: &tauri::WebviewWindow<R>) {
+    use std::sync::atomic::Ordering;
+    if CONTROLS_WINDOW.load(Ordering::SeqCst) != 0 {
+        return;
+    }
+    let controls = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        let Ok(ns_window) = controls.ns_window() else {
+            return;
+        };
+        // SAFETY: a live NSWindow, read on the main thread.
+        let number: isize = unsafe {
+            objc2::msg_send![ns_window.cast::<objc2::runtime::AnyObject>(), windowNumber]
+        };
+        if let Ok(number @ 1..) = u32::try_from(number) {
+            CONTROLS_WINDOW.store(number, Ordering::SeqCst);
+        }
+    });
+}
+
+/// Whether a press at `(x, y)` lands on the recording controls. Clipy's other
+/// windows are looked through: the pen's overlay may be listed above the
+/// controls, and a stroke drawn on it has to stay in the recording.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn press_lands_on_controls(
+    windows: &[ListedWindow],
+    controls: u32,
+    own_pid: i64,
+    x: f64,
+    y: f64,
+) -> bool {
+    controls != 0
+        && windows
+            .iter()
+            .filter(|window| {
+                window.alpha > 0.0
+                    && window.layer != CURSOR_WINDOW_LEVEL
+                    && (window.owner_pid != own_pid || window.number == controls)
+            })
+            .find(|window| window.contains(x, y))
+            .is_some_and(|window| window.number == controls)
+}
+
 /// Whether a press at `(x, y)` lands on the recorded window itself. Windows
 /// are front to back, and the first one under the point takes the press,
 /// whatever its layer: another app's window, and any menu or popover (the
 /// recorded app's own included), is a separate window the video does not
 /// show. Only Clipy's own windows (`own_pid`: the camera bubble, the cursor
-/// trail, the HUD) and fully transparent ones are looked through.
+/// trail, the HUD), fully transparent ones and the pointer are looked through.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn press_lands_on_window(
     windows: &[ListedWindow],
@@ -2969,11 +3036,12 @@ fn press_lands_on_window(
 ) -> bool {
     windows
         .iter()
-        .filter(|window| window.owner_pid != own_pid && window.alpha > 0.0)
-        .find(|window| {
-            let (left, top, width, height) = window.bounds;
-            x >= left && x < left + width && y >= top && y < top + height
+        .filter(|window| {
+            window.owner_pid != own_pid
+                && window.alpha > 0.0
+                && window.layer != CURSOR_WINDOW_LEVEL
         })
+        .find(|window| window.contains(x, y))
         .is_some_and(|window| window.number == window_id)
 }
 
@@ -3549,6 +3617,41 @@ mod tests {
             !press_lands_on_window(&[], 7, CLIPY, 50.0, 50.0),
             "no window list keeps the press out"
         );
+    }
+
+    #[test]
+    fn the_pointer_macos_lists_as_a_window_takes_no_press() {
+        const CLIPY: i64 = 1;
+        let windows = [
+            listed(99, 88, CURSOR_WINDOW_LEVEL, (40.0, 40.0, 30.0, 30.0)),
+            listed(12, 2, 0, (100.0, 100.0, 200.0, 200.0)),
+            listed(7, 3, 0, (0.0, 0.0, 800.0, 600.0)),
+        ];
+        assert!(press_lands_on_window(&windows, 7, CLIPY, 50.0, 50.0));
+        assert_eq!(topmost_foreign_owner(&windows, CLIPY, &[], 50.0, 50.0), Some(3));
+        assert!(
+            !press_lands_on_window(&windows, 7, CLIPY, 150.0, 150.0),
+            "a window over the recorded one still takes the press"
+        );
+    }
+
+    #[test]
+    fn a_press_on_the_recording_controls_is_told_apart() {
+        const CLIPY: i64 = 1;
+        const CONTROLS: u32 = 91;
+        let windows = [
+            listed(99, 88, CURSOR_WINDOW_LEVEL, (0.0, 0.0, 2000.0, 2000.0)),
+            listed(13, 2, 101, (0.0, 0.0, 20.0, 20.0)),
+            // The pen's overlay, over the whole display.
+            listed(90, CLIPY, 25, (0.0, 0.0, 2000.0, 2000.0)),
+            listed(CONTROLS, CLIPY, 25, (0.0, 0.0, 60.0, 400.0)),
+            listed(7, 3, 0, (0.0, 0.0, 800.0, 600.0)),
+        ];
+        let on_controls = |x, y| press_lands_on_controls(&windows, CONTROLS, CLIPY, x, y);
+        assert!(on_controls(30.0, 200.0));
+        assert!(!on_controls(10.0, 10.0), "another app's menu over them");
+        assert!(!on_controls(500.0, 200.0), "a pen stroke elsewhere stays");
+        assert!(!press_lands_on_controls(&windows, 0, CLIPY, 30.0, 200.0));
     }
 
     #[test]

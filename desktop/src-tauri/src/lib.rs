@@ -833,6 +833,9 @@ pub fn run() {
                 tracing::warn!("launch at login setup failed: {err}");
             }
 
+            #[cfg(target_os = "macos")]
+            shutdown::install_quit_guard(app.handle());
+
             let (show_in_dock, saved_hotkey) = match app.store(commands::SETTINGS_STORE) {
                 Ok(store) => {
                     let sid = store
@@ -1031,10 +1034,10 @@ pub fn run() {
         .build(context)
         .expect("error while building Clipy desktop")
         .run(|app, event| {
-            // Both quit routes land here — the tray's Quit item calls
-            // `AppHandle::exit`, which raises ExitRequested just like Cmd-Q.
-            // Quitting mid-capture or mid-upload takes the uploader's retry
-            // loop down with the process, so this is the last chance to say so.
+            // The tray's Quit item calls `AppHandle::exit`, which raises
+            // ExitRequested. On macOS, Cmd-Q, the Dock and a logout do not:
+            // `shutdown::install_quit_guard` sends those here while a take
+            // is in progress.
             // A clean exit: an encoder still open now did not crash.
             if let tauri::RunEvent::Exit = event {
                 encoder_guard::clean_exit();
@@ -1044,7 +1047,7 @@ pub fn run() {
             }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 shutdown::note_exit_code(*code);
-                if shutdown::report_exit_with_work_in_flight(app, *code) {
+                if shutdown::defer_exit_for_work_in_flight(app, *code) {
                     api.prevent_exit();
                 } else {
                 }
@@ -1188,6 +1191,8 @@ fn set_recording_controls_visible(app: &tauri::AppHandle, visible: bool) -> anyh
     // a window on macOS also makes it the key window. Repeating it took focus
     // from whatever Clipy window the user was in, so clicks there were lost.
     if window.is_visible()? {
+        #[cfg(target_os = "macos")]
+        cursor_track::note_controls_window(&window);
         return Ok(());
     }
     show_without_taking_focus(&window)?;

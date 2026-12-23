@@ -600,13 +600,43 @@ fn write_failure_diagnostic(dir: &Path, failure: &str, error: &anyhow::Error) ->
     )
 }
 
-/// Restore only an explicit finalized-capture checkpoint, never guess a
-/// duration or assume that an interrupted/empty MP4 was successfully sealed.
+/// A take Clipy never got to stop (a crash, a force quit, a power cut): its
+/// MP4 is written in complete fragments, so it plays up to the last one. Read
+/// its real length and hand it over as Stop would have. The clicks were only
+/// in memory and are gone.
+fn recover_unstopped_take(dir: &Path, video: &Path, bytes: u64) -> Result<()> {
+    let duration_ms = crate::recording::probe_mp4_duration_ms(video).context(
+        "Recording did not finish cleanly. Open its folder to recover the raw video.",
+    )?;
+    let recording_id = dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("local recording folder")?
+        .to_string();
+    tracing::info!(recording_id, duration_ms, "recovering a take that was never stopped");
+    finish(
+        dir,
+        &crate::types::RecordingMetadata {
+            recording_id,
+            file_path: video.to_path_buf(),
+            bytes,
+            duration_ms,
+        },
+    )
+}
+
+/// Restore the finalized-capture checkpoint, or read a take that was never
+/// stopped back from its own MP4. Never guess a duration, and never accept an
+/// MP4 that cannot be read.
 fn prepare_local_retry(dir: &Path) -> Result<()> {
-    let video = std::fs::metadata(dir.join("recording.mp4"))
+    let path = dir.join("recording.mp4");
+    let video = std::fs::metadata(&path)
         .context("Saved recording.mp4 is missing; open the recording folder")?;
     if !video.is_file() || video.len() == 0 {
         bail!("Saved recording.mp4 is empty or not a regular file");
+    }
+    if !dir.join("metadata.json").exists() && !dir.join("capture.json").exists() {
+        return recover_unstopped_take(dir, &path, video.len());
     }
     if !dir.join("metadata.json").exists() {
         let checkpoint = std::fs::read(dir.join("capture.json")).context(
@@ -3594,7 +3624,12 @@ pub async fn retry_local_recording(app: AppHandle, id: String) -> Result<(), Str
     }
     preflight(&app).await.map_err(|e| e.to_string())?;
     let dir = directory(&app, &id).map_err(|e| e.to_string())?;
-    prepare_local_retry(&dir).map_err(|e| format!("{e:#}"))?;
+    // Reading an unstopped take back walks its whole MP4.
+    let take = dir.clone();
+    tauri::async_runtime::spawn_blocking(move || prepare_local_retry(&take))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("{e:#}"))?;
     start(&app, dir, false).map_err(|e| e.to_string())
 }
 
@@ -5163,6 +5198,31 @@ mod tests {
         }).is_err());
         prepare_local_retry(dir.path()).unwrap();
         assert!(dir.path().join("metadata.json").is_file());
+    }
+
+    #[test]
+    fn retry_reads_a_take_that_was_never_stopped_back_from_its_video() {
+        let dir = tempfile::tempdir().unwrap();
+        let video = dir.path().join("recording.mp4");
+        // Three one-second fragments, as the encoder writes them, cut off
+        // inside the last one's media.
+        let whole = include_bytes!("../../tests/fixtures/local-fragmented.mp4");
+        let last_media = whole.windows(4).rposition(|kind| kind == b"mdat").unwrap();
+        assert!(whole.windows(4).any(|kind| kind == b"moof"));
+        let bytes = &whole[..last_media + 40];
+        std::fs::write(&video, bytes).unwrap();
+        prepare_local_retry(dir.path()).unwrap();
+        let read = |name: &str| -> Value {
+            serde_json::from_slice(&std::fs::read(dir.path().join(name)).unwrap()).unwrap()
+        };
+        let metadata = read("metadata.json");
+        assert_eq!(metadata, read("capture.json"));
+        assert_eq!(metadata["bytes"], bytes.len() as u64);
+        let duration_ms = metadata["duration_ms"].as_u64().unwrap();
+        assert!((1_900..=3_200).contains(&duration_ms), "{duration_ms}");
+        assert_eq!(metadata["mode"], "local");
+        assert!(dir.path().join("recording.arec").is_file());
+        assert_eq!(std::fs::read(&video).unwrap(), bytes, "the video is left as it was");
     }
 
     #[test]

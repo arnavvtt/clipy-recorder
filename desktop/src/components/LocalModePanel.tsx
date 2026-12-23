@@ -172,7 +172,7 @@ export default function LocalModePanel({ signedIn, listAll = false, onRetentionD
     setActionError(null);
     setExported(null);
     setExporting({ id: row.id, kind });
-    const name = suggestedName({ title: row.title ?? null, updatedAtMs: row.recorded_at_ms || Date.now() });
+    const name = suggestedName({ title: row.title ?? null, recordedAtMs: row.recorded_at_ms || Date.now() });
     try {
       const saved = kind === "video" ? await saveLocalRecordingVideo(row.id, name) : await exportLocalRecordingZip(row.id, name);
       if (saved) {

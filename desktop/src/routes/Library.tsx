@@ -270,7 +270,7 @@ export default function Library() {
   const visible = useMemo(
     () =>
       (rows ?? []).filter((row) => {
-        const shown = `${shownTime(format, row.updatedAtMs)} ${dayLabel(t, format, row.updatedAtMs)}`;
+        const shown = `${shownTime(format, row.recordedAtMs)} ${dayLabel(t, format, row.recordedAtMs)}`;
         return matchesQuery(row, query, shown, search.hits?.get(row.id));
       }),
     [rows, query, search.hits, format, t],
@@ -347,6 +347,9 @@ export default function Library() {
           <input
             ref={searchRef}
             type="search"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t("search")}
@@ -439,7 +442,7 @@ function RecordingList({
 
   const groups: { label: string; rows: LocalLibraryRowDto[] }[] = [];
   for (const row of rows) {
-    const label = dayLabel(t, format, row.updatedAtMs);
+    const label = dayLabel(t, format, row.recordedAtMs);
     const last = groups[groups.length - 1];
     if (last && last.label === label) last.rows.push(row);
     else groups.push({ label, rows: [row] });
@@ -517,7 +520,7 @@ function RecordingRow({
 }) {
   const t = useTranslations("desktop.library");
   const status = statusOf(row);
-  const time = shownTime(format, row.updatedAtMs);
+  const time = shownTime(format, row.recordedAtMs);
   return (
     <button
       ref={buttonRef}
@@ -672,7 +675,7 @@ function RecordingDetail({
     if (position >= frame.timestampMs) activeMoment = index;
   });
 
-  const untitled = t("untitled", { date: format.dateTime(new Date(row.updatedAtMs), { dateStyle: "medium", timeStyle: "short" }) });
+  const untitled = t("untitled", { date: format.dateTime(new Date(row.recordedAtMs), { dateStyle: "medium", timeStyle: "short" }) });
   const done = status === "ready" || status === "failed";
   const revealLabel = byPlatform({ mac: t("actions.showInFinder"), windows: t("actions.showInExplorer"), linux: t("actions.showInFolder") });
 
