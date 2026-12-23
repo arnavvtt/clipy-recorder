@@ -59,6 +59,7 @@
 | Let your AI agent watch a video or your screen | Claude Code, Codex, Cursor or any agent that reads files | [Give your AI agent eyes](#give-your-ai-agent-eyes-in-30-seconds) |
 | Record on your own machine from the command line | Node.js 18.17 or newer and ffmpeg | [Record locally](#record-locally) |
 | Build the desktop app | Rust, Node.js 20.19 or newer and pnpm | [Build the desktop app](#build-the-desktop-app) |
+| Replace Loom for yourself or your team | A browser | [Switch from Loom](#switch-from-loom) |
 
 Prefer a ready-made app? [Get Clipy](#get-clipy) for macOS, Windows, Chrome,
 iPhone or Android.
@@ -71,6 +72,7 @@ iPhone or Android.
 - [What Clipy is](#what-clipy-is)
 - [Watch: Clipy open source in 90 seconds](#watch-clipy-open-source-in-90-seconds)
 - [Why Clipy](#why-clipy)
+- [Switch from Loom](#switch-from-loom)
 - [Screenshots](#screenshots)
 - [Get Clipy](#get-clipy)
 - [Record with the Clipy app](#record-with-the-clipy-app)
@@ -233,6 +235,38 @@ agent the [agent-readable version](https://clipy.online/video/f8lshuommnk5.arec)
   and the CLI), Chrome, iPhone and Android.
 - **Bring any video.** Hand your agent a YouTube link, a Loom link, an X post
   or a video file and it gets the same agent-readable context.
+
+## Switch from Loom
+
+Clipy replaces Loom for one person or a whole team. Record in the
+[hosted app](https://clipy.online) and every take has a share link the moment
+you stop, with nothing to set up.
+
+| What you do in Loom | In Clipy |
+| --- | --- |
+| Record your screen, camera and voice | On macOS, Windows, Linux, Chrome, iPhone, Android and the web |
+| Send a link | Copied when you stop. Viewers watch with no signup |
+| Comment and react | On the video, at the timestamp |
+| Keep a link private | A password or an expiry date on any link |
+| See who watched | Viewer analytics for every recording |
+| Find an old recording | Search every transcript and open the video at the moment it was said |
+| Share a team library | Workspaces, with SAML SSO and SCIM on Enterprise |
+| Send it to your tools | Jira, Linear, Confluence, Slack and GitHub |
+| Hand it to an AI agent | Every recording is also an [AREC](https://arecformat.org/spec), so Claude, ChatGPT, Codex and Cursor read what you showed |
+
+**Bring your Loom library with you.**
+[Migrate from Loom](https://clipy.online/migrate-from-loom) takes a list of
+your Loom links and copies each video into your Clipy library, with its own
+watch page, transcript, summary and share link. The copies live on Clipy, so
+they keep playing after you close your Loom workspace. Moving a whole library
+in one run is part of Pro.
+
+Clipy is free to start: a 7-day free trial, no card needed. Pro is $9 a
+month, or $72 a year.
+
+Want everything on your own machine instead? The recorder in this repository
+is open source: [record locally](#record-locally) or
+[build the desktop app](#build-the-desktop-app).
 
 ## Screenshots
 
@@ -508,6 +542,12 @@ Yes. `npx @clipy/cli@latest setup codex` (or `cursor`, `windsurf`, `opencode`) i
 `npx @clipy/cli@latest context import <YouTube, Loom or X link>`, or a file with `--local`. It writes
 `recording.arec`: the transcript, key moments and frames in plain Markdown. See
 [the AREC walkthrough](docs/arec-walkthrough.md).
+
+**Can Clipy replace Loom?**
+Yes. The [hosted app](https://clipy.online) records your screen, camera and voice and gives you a share link
+the moment you stop, with comments, viewer analytics, password and expiring links, team workspaces and a
+transcript you can search. [Migrate from Loom](https://clipy.online/migrate-from-loom) copies your existing
+Loom videos into your library. See [Switch from Loom](#switch-from-loom).
 
 **Does my recording leave my computer?**
 Not with Clipy Local or `--local`: the video, screenshots and transcript stay on your machine unless you
