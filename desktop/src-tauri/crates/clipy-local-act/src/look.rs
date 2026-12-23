@@ -15,7 +15,7 @@ use crate::picture::Pixels;
 use crate::safety::{self, Target};
 
 /// Rows and words of one look that reach the planner.
-const MAX_ROWS: usize = 250;
+const MAX_ROWS: usize = 400;
 const MAX_TEXTS: usize = 80;
 const MAX_NAME: usize = 160;
 
@@ -552,7 +552,7 @@ impl Look {
     pub fn full_text(&self) -> String {
         let mut out: Vec<String> = self.listed().into_iter().map(|e| self.row(e)).collect();
         if self.truncated || self.elements.len() > MAX_ROWS {
-            out.push("(not the whole list: the window has more controls)".into());
+            out.push("(not the whole list: the window has more controls, scroll for them)".into());
         }
         let texts = self.texts.iter().take(MAX_TEXTS);
         out.extend(texts.map(|t| format!("text {}", quote(t))));
@@ -693,10 +693,10 @@ mod tests {
 
     #[test]
     fn on_a_long_page_what_is_in_view_is_listed_first() {
-        let rows: Vec<Value> = (0..400)
+        let rows: Vec<Value> = (0..600)
             .map(|i| {
                 let mut row = row(i, "link", &format!("Link {i}"));
-                let y = if i == 399 { 60 } else { 60 + 20 * i };
+                let y = if i == 599 { 60 } else { 60 + 20 * i };
                 row["frame"] = json!({"x": 110, "y": y, "w": 10, "h": 10});
                 row
             })
@@ -705,8 +705,8 @@ mod tests {
         let listed = l.rows();
         assert_eq!(listed.len(), MAX_ROWS);
         // The last one is a dialog's, in view.
-        assert!(listed[&400].contains("Link 399") && listed.contains_key(&1));
-        assert!(!listed.contains_key(&300));
+        assert!(listed[&600].contains("Link 599") && listed.contains_key(&1));
+        assert!(!listed.contains_key(&450));
         assert!(l.full_text().contains("not the whole list"));
     }
 

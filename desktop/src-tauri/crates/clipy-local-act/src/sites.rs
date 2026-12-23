@@ -210,6 +210,58 @@ pub(crate) fn site(name: &str) -> Option<&'static str> {
     find(name).map(|(_, url, _)| *url)
 }
 
+/// Is this the front page of a site named here, or its own search? Nothing
+/// that is put in such an address gets to anyone else.
+pub(crate) fn is_front_or_search(url: &str) -> bool {
+    // As the browser reads it: "maps/search/../../url" is another page.
+    let Ok(url) = reqwest::Url::parse(url) else {
+        return false;
+    };
+    let text = |said: &str| {
+        // Some searches lead on: "!g" to another site, a leading backslash to
+        // the first result.
+        let said = said.trim_start();
+        !said.is_empty() && !said.contains('!') && !said.starts_with(['\\', '%'])
+    };
+    let is_search = |search: &str| {
+        let Ok(like) = reqwest::Url::parse(search) else {
+            return false;
+        };
+        let host = |u: &reqwest::Url| {
+            let host = u.host_str().unwrap_or("");
+            host.trim_start_matches("www.").to_string()
+        };
+        let same = host(&like) == host(&url)
+            && url.scheme() == "https"
+            && url.port().is_none()
+            && url.username().is_empty();
+        if !same {
+            return false;
+        }
+        if let Some((key, _)) = like.query_pairs().next() {
+            // Which kind of results: pictures, news.
+            let kind = |k: &str, v: &str| matches!(k, "tbm" | "udm") && v.len() <= 4;
+            let said: Vec<_> = url.query_pairs().filter(|(k, v)| !kind(k, v)).collect();
+            return like.path() == url.path()
+                && url.fragment().is_none()
+                && matches!(said.as_slice(), [(k, words)] if *k == key && text(words));
+        }
+        if let Some(start) = like.fragment() {
+            let words = url.fragment().and_then(|f| f.strip_prefix(start));
+            return like.path() == url.path() && url.query().is_none() && words.is_some_and(text);
+        }
+        let words = url.path().strip_prefix(like.path());
+        url.query().is_none()
+            && url.fragment().is_none()
+            && words.is_some_and(|w| text(w) && !w.contains('/'))
+    };
+    SITES.iter().any(|(names, front, search)| {
+        reqwest::Url::parse(front).is_ok_and(|front| front == url)
+            // What Perplexity is told, it can act on.
+            || (!names.contains(&"perplexity") && search.is_some_and(is_search))
+    })
+}
+
 static SEARCH: LazyLock<[Regex; 4]> = LazyLock::new(|| {
     [
         r"(?i)^(?:open|go to|launch)(?: up)? (?P<site>[\w. ]+?),? (?:and |then |and then )(?:search|look)(?: up)?(?: for)? (?P<words>.+)$",

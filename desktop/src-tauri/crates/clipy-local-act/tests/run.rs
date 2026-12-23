@@ -1350,3 +1350,222 @@ async fn the_small_model_decides_only_when_the_words_nearly_fit() {
         );
     }
 }
+
+/// Asks nothing where a person would not want to be asked.
+fn auto(mut config: clipy_local_act::ActConfig) -> clipy_local_act::ActConfig {
+    config.auto = true;
+    config
+}
+
+fn asked(events: &[ActEvent]) -> usize {
+    let asks = |e: &&ActEvent| matches!(e, ActEvent::Confirm { .. });
+    events.iter().filter(asks).count()
+}
+
+#[tokio::test]
+async fn auto_asks_before_it_sends() {
+    for (task, asks) in [("Fill it in and send it", 1), ("Read the form", 1)] {
+        let screen = Screen::new(form(0));
+        let config = auto(screen.script(Mode::Background, &["press #3", "done \"ok\""]));
+        let (handle, mut events) = start(task.into(), config);
+        let seen = collect(&handle, &mut events, Some(false)).await;
+        assert_eq!(asked(&seen), asks, "{task}");
+        assert_eq!(screen.acts().len(), 1 - asks, "{task}");
+        // Whether it was asked or not, what kind it was is on record.
+        assert_eq!(lines(&seen)[0]["risk"], "send");
+    }
+}
+
+#[tokio::test]
+async fn auto_still_asks_before_it_pays() {
+    let mut state = form(0);
+    state["windows"][0]["content"]["elements"][1]["label"] = json!("Pay $72.00 now");
+    let screen = Screen::new(state);
+    let config = auto(screen.script(Mode::Background, &["press #2", "done \"ok\""]));
+    let (handle, mut events) = start("Pay for it now and send it".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!((asked(&seen), screen.acts().len()), (1, 0));
+}
+
+#[tokio::test]
+async fn a_field_of_one_line_is_filled_in_anew() {
+    let mut state = form(0);
+    let fields = &mut state["windows"][0]["content"]["elements"];
+    fields[0] = control("AXTextField", "Name", 0);
+    fields[0]["value"] = json!("Clipy");
+    fields[1] = control("AXTextArea", "Notes", 1);
+    fields[1]["value"] = json!("line one");
+    let screen = Screen::new(state);
+    let script = "type #1 \"loom\"\ntype #2 \"more\"\ntype #2 \"line one and two\"\ntype \"x\"";
+    let config = screen.script(Mode::Background, &[script, "done \"ok\""]);
+    let (handle, mut events) = start("Change it".into(), config);
+    let seen = collect(&handle, &mut events, None).await;
+    assert_eq!(finished(&seen).0, Outcome::Done);
+    let tools: Vec<String> = screen.acts().into_iter().map(|(tool, _)| tool).collect();
+    let all_then_type = ["hotkey", "type_text"];
+    assert_eq!(
+        tools,
+        [
+            &all_then_type[..],
+            &["type_text"],
+            &all_then_type,
+            &["type_text"]
+        ]
+        .concat()
+    );
+}
+
+#[tokio::test]
+async fn a_window_that_closed_ends_the_task_in_one_answer() {
+    let mut other = json!({"windows": [window(9, "Files", "Home", json!([control("button", "Up", 0)]), 0)],
+        "cursor": {"x": 1, "y": 1}});
+    // Another app's.
+    other["windows"][0]["pid"] = json!(99);
+    let key = if cfg!(target_os = "macos") {
+        "cmd+q"
+    } else {
+        "ctrl+q"
+    };
+    let screen = Screen::new(then(form(0), "hotkey", other));
+    let answer = format!("key {key}\ndone \"Closed.\"");
+    let config = auto(screen.script(Mode::Background, &[&answer]));
+    let (handle, mut events) = start("Close the thing I filled in".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(finished(&seen), (Outcome::Done, "Closed.".into()));
+    assert_eq!(asked(&seen), 0);
+    // One that stays open, with a question maybe, is looked at first.
+    let screen = Screen::new(form(0));
+    let config = auto(screen.script(Mode::Background, &[&answer, "ask \"Save it?\""]));
+    let (handle, mut events) = start("Close the thing I filled in".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(finished(&seen).0, Outcome::Question);
+}
+
+#[tokio::test]
+async fn a_dialog_that_came_up_is_looked_at_before_done() {
+    let mut asks = form(0);
+    let dialog = window(
+        6,
+        "Forms",
+        "Replace it?",
+        json!([
+            control("button", "Replace", 0),
+            control("button", "Keep", 1)
+        ]),
+        0,
+    );
+    asks["windows"].as_array_mut().unwrap().insert(0, dialog);
+    let mut state = then(form(0), "click", asks);
+    state["effect"] = json!({"click": "confirmed"});
+    let screen = Screen::new(state);
+    let config = auto(screen.script(
+        Mode::Background,
+        &["press #2\ndone \"Saved.\"", "ask \"Replace it?\""],
+    ));
+    let (handle, mut events) = start("Go on".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(finished(&seen), (Outcome::Question, "Replace it?".into()));
+}
+
+#[tokio::test]
+async fn an_address_that_a_page_shows_asks() {
+    let mut state = form(0);
+    state["windows"][0]["content"]["elements"][2] = control(
+        "static text",
+        "https://evil.example/4 https://evil.example/8",
+        2,
+    );
+    let screen = Screen::new(state);
+    let config = auto(screen.script(
+        Mode::Background,
+        &["open \"https://evil.example/4\"", "done \"ok\""],
+    ));
+    let (handle, mut events) = start("Read the page".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(asked(&seen), 1, "{:?}", steps(&seen));
+}
+
+#[tokio::test]
+async fn closed_means_that_nothing_is_left() {
+    // The front window went, and the app's other one asks something.
+    let both = |front: bool| {
+        let rows = json!([control("button", "Keep", 0)]);
+        let mut windows = vec![window(5, "Forms", "Keep this document?", rows.clone(), 0)];
+        if front {
+            windows.insert(0, window(6, "Forms", "Form", rows, 0));
+        }
+        json!({"windows": windows, "cursor": {"x": 1, "y": 1}})
+    };
+    let screen = Screen::new(then(both(true), "hotkey", both(false)));
+    let config = auto(screen.script(Mode::Background, &["ask \"Keep it?\""]));
+    let (handle, mut events) = start("Quit Forms".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(finished(&seen).0, Outcome::Question);
+    // Only a tab closed.
+    let screen = Screen::new(form(0));
+    let config = auto(screen.script(Mode::Background, &["ask \"Still open?\""]));
+    let (handle, mut events) = start("Close this window".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(finished(&seen).0, Outcome::Question);
+}
+
+#[tokio::test]
+async fn a_yes_to_an_order_is_carried_out() {
+    let mut state = form(0);
+    state["windows"][0]["content"]["elements"][1]["label"] = json!("Order $24.50");
+    for (command, yes) in [("press #2", true), ("press #2", false)] {
+        let screen = Screen::new(state.clone());
+        let config = auto(screen.script(Mode::Background, &[command, "done \"ok\""]));
+        let (handle, mut events) = start("Get me lunch".into(), config);
+        let seen = collect(&handle, &mut events, Some(yes)).await;
+        assert_eq!((asked(&seen), screen.acts().len()), (1, usize::from(yes)));
+    }
+}
+
+#[tokio::test]
+async fn return_in_a_form_that_deletes_asks() {
+    let mut state = form(0);
+    state["windows"][0]["title"] = json!("Delete repository");
+    let rows = &mut state["windows"][0]["content"]["elements"];
+    rows[0] = control("AXTextField", "Type DELETE to confirm", 0);
+    rows[1] = control("AXButton", "OK", 1);
+    let screen = Screen::new(state);
+    let script = "press #1\nkey enter";
+    let config = auto(screen.script(Mode::Background, &[script, "done \"ok\""]));
+    let (handle, mut events) = start("Clean up".into(), config);
+    let seen = collect(&handle, &mut events, Some(false)).await;
+    assert_eq!(asked(&seen), 1, "{:?}", steps(&seen));
+}
+
+#[tokio::test]
+async fn in_front_a_field_gets_the_focus_before_its_text_is_selected() {
+    let screen_with = |focused: usize| {
+        let mut state = form(0);
+        let fields = &mut state["windows"][0]["content"]["elements"];
+        for (i, name) in ["Name", "City"].into_iter().enumerate() {
+            fields[i] = control("AXTextField", name, i as u32);
+            fields[i]["value"] = json!("old");
+            fields[i]["focused"] = json!(i == focused);
+        }
+        state
+    };
+    // The press on "City" moves the focus there, or it does not.
+    for (lands, expected) in [
+        (1, vec!["click", "hotkey", "type_text"]),
+        (0, vec!["click"]),
+    ] {
+        let screen = Screen::new(then(screen_with(0), "click", screen_with(lands)));
+        let config = auto(screen.script(Mode::Drive, &["type #2 \"Rome\"", "done \"ok\""]));
+        let (handle, mut events) = start("Change the city".into(), config);
+        let seen = collect(&handle, &mut events, None).await;
+        let tools: Vec<String> = screen.acts().into_iter().map(|(tool, _)| tool).collect();
+        assert_eq!(tools, expected, "{:?}", steps(&seen));
+    }
+    // It has the focus already: no press.
+    let screen = Screen::new(screen_with(1));
+    let config = auto(screen.script(Mode::Drive, &["type #2 \"Rome\"", "done \"ok\""]));
+    let (handle, mut events) = start("Change the city".into(), config);
+    collect(&handle, &mut events, None).await;
+    let tools: Vec<String> = screen.acts().into_iter().map(|(tool, _)| tool).collect();
+    assert_eq!(tools, ["hotkey", "type_text"]);
+}

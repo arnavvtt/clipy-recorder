@@ -95,6 +95,31 @@ pub fn instant(task: &str) -> Option<Vec<Command>> {
     Some(commands)
 }
 
+static QUIT: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(?:close|quit|exit)(?: the)? (.+?)(?: (?:app|application|window))?$"));
+
+/// "Close the Weather app" while Weather is the app in front.
+pub(crate) fn quit(task: &str, front: &str) -> Option<Vec<Command>> {
+    let (low, _) = plain(task);
+    let app = QUIT.captures(&low)?.get(1)?.as_str().trim().to_string();
+    let front = front.trim().to_lowercase();
+    // Google Chrome is "Chrome" to most.
+    let named = app == front || front.ends_with(&format!(" {app}"));
+    let same = !front.is_empty() && (named || matches!(app.as_str(), "this" | "app"));
+    // "Close this" and "close the Chrome window" leave the app's others alone.
+    let this = app == "this" && !low.ends_with(" app") && !low.ends_with(" application");
+    let window = low.ends_with(" window");
+    let keys = match (cfg!(target_os = "macos"), window) {
+        (true, false) if !this => "cmd+q",
+        // There Cmd+W closes one tab.
+        (true, true) if crate::desk::is_browser_name(&front) => "shift+cmd+w",
+        (true, _) => "cmd+w",
+        _ => "alt+f4",
+    };
+    let keys = parse_keys(keys)?;
+    same.then(|| vec![Command::Key { keys }])
+}
+
 /// The two controls in "click Dark instead of Light". Both have to be there:
 /// "instead of Light and then close the window" is a longer task.
 pub(crate) fn swap(task: &str) -> Option<(String, String)> {
@@ -306,5 +331,30 @@ mod tests {
             two("Save", "Cancel and then close the window")
         );
         assert_eq!(swap("click Dark"), None);
+    }
+
+    #[test]
+    fn quitting_the_app_in_front() {
+        let quits = |task: &str, front: &str| quit(task, front).is_some();
+        assert!(quits("close the calculator app", "Calculator"));
+        assert!(quits("Quit Chrome.", "Google Chrome"));
+        assert!(quits("close this window", "Notes"));
+        assert!(!quits("close the calculator app", "Notes"));
+        assert!(!quits("close the third tab", "Google Chrome"));
+        assert!(!quits("close it and open Notes", "Calculator"));
+        if cfg!(target_os = "macos") {
+            let keys = |task: &str, front: &str| match quit(task, front).unwrap().remove(0) {
+                Command::Key { keys } => keys.join("+"),
+                other => panic!("{other:?}"),
+            };
+            assert_eq!(keys("close the Notes app", "Notes"), "cmd+q");
+            assert_eq!(keys("close this app", "Notes"), "cmd+q");
+            assert_eq!(keys("close the notes window", "Notes"), "cmd+w");
+            assert_eq!(keys("close this", "Notes"), "cmd+w");
+            assert_eq!(
+                keys("close the Chrome window", "Google Chrome"),
+                "shift+cmd+w"
+            );
+        }
     }
 }

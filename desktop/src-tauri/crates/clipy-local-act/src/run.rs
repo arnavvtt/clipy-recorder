@@ -37,6 +37,8 @@ const FRESH: Duration = Duration::from_secs(2);
 const LAST_ANSWER: Duration = Duration::from_millis(250);
 /// Controls. A list cut this short is worth reading once more.
 const FEW: usize = 8;
+/// A control that is smaller than this one way can be an icon or a button.
+const ICON: f64 = 64.0;
 /// Turns in a row that did nothing, then it asks instead of going on.
 const IDLE_TURNS: u32 = 8;
 const MAX_TURNS: u32 = 80;
@@ -84,6 +86,10 @@ struct Last {
     changed: bool,
     /// The command and the control it landed on.
     what: String,
+    /// It selected all there is.
+    selected: bool,
+    /// It opened something or closed the window, and nothing asks about it.
+    ends: bool,
 }
 
 /// A step that was reported as running.
@@ -334,6 +340,7 @@ impl Run {
                 self.planner.warm();
             }
             let look = self.look_to_plan().await?;
+            let commands = commands.or_else(|| crate::instant::quit(&self.task, &look.window.app));
             let commands = match self.named(&look, commands.as_deref()).await? {
                 Some(element) => {
                     self.roll().await;
@@ -530,6 +537,8 @@ impl Run {
         // What this answer already did: later lines were written before it.
         let mut acted = false;
         let mut shown = Vec::new();
+        // The window is another one now. Only "done" can still be meant.
+        let mut only_done = false;
         loop {
             while lines.is_empty() && !over {
                 let piece = match tokio::time::timeout_at(until, reply.next()).await {
@@ -580,9 +589,20 @@ impl Run {
                     break;
                 }
                 Ok(command) => {
+                    if only_done && !matches!(command, Command::Done { .. }) {
+                        break;
+                    }
                     acted |= command.acts();
+                    let landed = self.landed;
                     match self.command(&command, look, acted, &mut shown).await? {
                         Flow::Next => {}
+                        Flow::LookAgain
+                            if self.all_worked
+                                && self.landed > landed
+                                && self.last.as_ref().is_some_and(|l| l.ends) =>
+                        {
+                            only_done = true;
+                        }
                         Flow::LookAgain => break,
                     }
                 }
@@ -686,6 +706,9 @@ impl Run {
         self.all_worked = true;
         for command in &commands {
             let before = self.landed;
+            // The only keys said here that close something.
+            let closing = crate::instant::quit(&self.task, &look.window.app)
+                .is_some_and(|keys| keys.contains(command));
             self.act(command, look).await?;
             if !self.said_no.is_empty() {
                 return Err(End::Finished(Outcome::Stopped, "Not done.".into()));
@@ -698,6 +721,10 @@ impl Run {
                 continue;
             }
             if self.landed == before {
+                return Ok(());
+            }
+            if closing && !self.all_worked {
+                self.notes.push("It was told to close, and a window is still there. Look whether it asks something. Do not discard anything the person did not ask to discard: ask them.".into());
                 return Ok(());
             }
             let name = command
@@ -826,7 +853,10 @@ impl Run {
         let start = Instant::now();
         let (action, target) = aim.action(command);
         let decision = safety::enforce_mode(self.config.mode, &action);
-        let class = safety::classify(&action, Some(&target));
+        let mut class = self.judge(&action, &target);
+        if self.goes_ahead(&class, &action, &target, &aim.look, aim.element.as_ref()) {
+            class.risk = Risk::None;
+        }
         self.times.gate.push(start.elapsed().as_micros() as u64);
 
         let mut open = self.begin_step(command, Some(&target), class.kind);
@@ -836,6 +866,7 @@ impl Run {
             gate_ms: Some(ms(start.elapsed())),
             ..StepTiming::default()
         });
+        let class_closes = class.kind == Some(RiskKind::Close);
         let aim = match self
             .allow(command, planned, aim, decision, class, &mut open)
             .await?
@@ -859,38 +890,60 @@ impl Run {
             }
         }
 
+        // The new text takes the place of what the last command selected.
+        let over = self.last.as_ref().is_some_and(|l| l.selected);
+
         // From here on it is on its way.
         let before = alive(self.desk.thumb().await)?.flatten();
         self.control.check()?;
         self.actions += 1;
         self.running(open);
         let start = Instant::now();
+        let replaces = replaces(command, aim.element.as_ref(), &target);
         // A page's search box gives the focus to its results, and the driver
         // looks for it for two seconds before it says so.
         let shy = matches!((&aim.element, command), (Some(e), Command::Type { .. })
             if aim.look.url.is_some() && e.role == "AXComboBox");
-        let early = if shy {
-            self.send_by_place(command, &aim).await?
+        let unfocused = aim.element.as_ref().is_some_and(|e| !e.focused);
+        let early = if replaces && unfocused && self.config.mode == Mode::Drive {
+            Some(self.fill_in_front(command, &aim).await?)
+        } else if shy {
+            self.send_by_place(command, &aim, replaces).await?
         } else {
             None
         };
         let mut result = match early {
             Some(result) => result,
             None => {
-                let calls = self.desk.calls(command, aim.token.as_deref(), &aim.look);
+                let calls = self.keys(command, aim.token.as_deref(), &aim.look, replaces);
                 self.send_all(calls).await?
             }
         };
         if matches!(&result, Err(DriverError::Refused { code, .. }) if code == "target_focus_unconfirmed")
         {
-            if let Some(again) = self.send_by_place(command, &aim).await? {
+            if let Some(again) = self.send_by_place(command, &aim, replaces).await? {
                 result = again;
             }
         }
         if matches!(&result, Err(DriverError::Refused { code, .. }) if code == "type_text_incomplete")
-            && self.typed(command, &aim).await?
+            && self.typed(command, &aim, replaces || over).await?
         {
             result = Ok(Answer::default());
+        }
+        // A calculator has no text field, and takes keys. After a press the
+        // driver looks for the focus on that button.
+        let no_field = aim.element.as_ref().is_none_or(|e| !takes_text(&e.role));
+        if let (Err(DriverError::Refused { code, message }), Some(keys)) = (&result, sum(command)) {
+            if [code, message]
+                .iter()
+                .any(|s| s.contains("no_focused_text_input"))
+                || (no_field && code == "target_focus_unconfirmed")
+            {
+                let calls = keys
+                    .iter()
+                    .flat_map(|k| self.desk.calls(k, None, &aim.look));
+                result = self.send_all(calls.collect()).await?;
+            }
         }
         let act = ms(start.elapsed());
         self.times.act.push(act);
@@ -906,6 +959,10 @@ impl Run {
         };
         let done = Instant::now();
         let changed = self.desk.settle(before.as_ref()).await?;
+        // A window that is gone is proof enough that it closed.
+        let closed = matches!(command, Command::Key { .. })
+            && class_closes
+            && self.desk.gone(&aim.look.window, quits(command)).await?;
         let settle = ms(done.elapsed());
         self.times.settle.push(settle);
         self.timing(|t| t.settle_ms = Some(settle));
@@ -913,6 +970,9 @@ impl Run {
             done,
             changed,
             what,
+            selected: matches!(command, Command::Key { keys }
+                if matches!(keys.join("+").as_str(), "cmd+a" | "ctrl+a")),
+            ends: closed,
         });
         if matches!(
             command,
@@ -926,11 +986,11 @@ impl Run {
         if self.config.mode == Mode::Drive {
             self.cursor = self.desk.cursor().await;
         }
-        let confirmed = data["effect"].as_str() == Some("confirmed");
+        let confirmed = closed || data["effect"].as_str() == Some("confirmed");
         let typed = if confirmed {
             None
         } else {
-            self.text_is_there(command, &aim).await?
+            self.text_is_there(command, &aim, replaces || over).await?
         };
         let mut open = self.running_step();
         self.landed += 1;
@@ -967,7 +1027,7 @@ impl Run {
 
     /// The driver can lose count of the letters that arrived. What the field
     /// holds now is what counts: typing the rest again would double it.
-    async fn typed(&mut self, command: &Command, aim: &Aim) -> Result<bool, End> {
+    async fn typed(&mut self, command: &Command, aim: &Aim, replaces: bool) -> Result<bool, End> {
         let (Command::Type { text, .. }, Some(mark)) = (command, aim.mark) else {
             return Ok(false);
         };
@@ -976,19 +1036,25 @@ impl Run {
             return Ok(false);
         };
         let was = aim.look.find(mark).and_then(|e| e.value.as_deref());
+        let was = was.filter(|_| !replaces);
         Ok(arrived(was, field.value.as_deref(), text))
     }
 
     /// A page takes keys without a word about where they went, so the field is
     /// asked. None: it was not worth asking.
-    async fn text_is_there(&mut self, command: &Command, aim: &Aim) -> Result<Option<bool>, End> {
+    async fn text_is_there(
+        &mut self,
+        command: &Command,
+        aim: &Aim,
+        replaces: bool,
+    ) -> Result<Option<bool>, End> {
         let readable = matches!(command, Command::Type { text, .. }
             if text.chars().count() <= 100 && !text.contains(['\n', '\t']));
         if !readable || aim.look.url.is_none() || aim.mark.is_none() {
             return Ok(None);
         }
         for _ in 0..4 {
-            if self.typed(command, aim).await? {
+            if self.typed(command, aim, replaces).await? {
                 return Ok(Some(true));
             }
             tokio::time::sleep(Duration::from_millis(60)).await;
@@ -1050,6 +1116,7 @@ impl Run {
         &mut self,
         command: &Command,
         aim: &Aim,
+        replaces: bool,
     ) -> Result<Option<Result<Answer, DriverError>>, End> {
         let Some(mark) = aim.mark.filter(|_| {
             let field = aim.element.as_ref().is_some_and(|e| takes_text(&e.role));
@@ -1078,7 +1145,7 @@ impl Run {
         // A click moves the cursor and drops what is selected, which matters
         // for all but Return once there is text.
         let enter = matches!(command, Command::Key { keys } if keys.as_slice() == ["enter"]);
-        if !empty && !enter {
+        if !empty && !enter && !replaces {
             // It was used just now and nothing else says it has the focus, so
             // the keys go there already. A selected result would take them.
             let used = self.touched == Some((look.window.id, mark));
@@ -1126,8 +1193,71 @@ impl Run {
                 message: String::new(),
             })));
         }
-        let calls = self.desk.calls(command, None, &look);
+        let calls = self.keys(command, None, &look, replaces);
         Ok(Some(self.send_all(calls).await?))
+    }
+
+    /// In front, "select all" goes to whatever has the focus, so the field gets
+    /// it first. Nothing is typed unless it did.
+    async fn fill_in_front(
+        &mut self,
+        command: &Command,
+        aim: &Aim,
+    ) -> Result<Result<Answer, DriverError>, End> {
+        let moved = || {
+            Err(DriverError::Refused {
+                code: FOCUS_MOVED.into(),
+                message: String::new(),
+            })
+        };
+        let Some(mark) = aim.mark else {
+            return Ok(moved());
+        };
+        let press = Command::Press { element: mark };
+        let press = self.desk.calls(&press, aim.token.as_deref(), &aim.look);
+        let pressed = self.send_all(press).await?;
+        if pressed.is_err() {
+            return Ok(pressed);
+        }
+        let Some(now) = alive(self.desk.look(false).await)? else {
+            return Ok(moved());
+        };
+        let other = |e: &Element| e.focused && e.mark != mark && takes_text(&e.role);
+        let same = now.window.id == aim.look.window.id && now.url == aim.look.url;
+        let field = aim.look.same_control(&now, mark).filter(|e| {
+            same && now.target(Some(e)) == aim.look.target(aim.element.as_ref())
+                && !now.elements.iter().any(other)
+        });
+        let Some(token) = field.map(|e| e.token.clone()) else {
+            return Ok(moved());
+        };
+        let calls = self.keys(command, Some(&token), &now, true);
+        self.send_all(calls).await
+    }
+
+    /// The driver calls for a command. `replaces`: what the field holds is
+    /// selected first, so that the text takes its place.
+    fn keys(
+        &self,
+        command: &Command,
+        token: Option<&str>,
+        look: &Look,
+        replaces: bool,
+    ) -> Vec<(&'static str, Value)> {
+        let main = if cfg!(target_os = "macos") {
+            "cmd"
+        } else {
+            "ctrl"
+        };
+        let all = Command::Key {
+            keys: vec![main.into(), "a".into()],
+        };
+        let mut calls = Vec::new();
+        if replaces {
+            calls = self.desk.calls(&all, token, look);
+        }
+        calls.extend(self.desk.calls(command, token, look));
+        calls
     }
 
     async fn send_all(
@@ -1237,6 +1367,42 @@ impl Run {
         Ok(Ok(aim))
     }
 
+    fn judge(&self, action: &Action, target: &Target) -> Classification {
+        let class = safety::classify(action, Some(target));
+        let more = (self.config.auto && class.risk == Risk::None)
+            .then(|| safety::asks_too(action, target));
+        more.flatten().map_or(class, safety::confirm)
+    }
+
+    fn goes_ahead(
+        &self,
+        class: &Classification,
+        action: &Action,
+        target: &Target,
+        look: &Look,
+        element: Option<&Element>,
+    ) -> bool {
+        if !self.config.auto || class.risk != Risk::Confirm {
+            return false;
+        }
+        let buttons = look.elements.iter();
+        let around = safety::Around {
+            buttons: buttons
+                .filter(|e| e.role.to_lowercase().contains("button"))
+                // Words inside a button without a name say what it is.
+                .map(|e| {
+                    e.alt
+                        .first()
+                        .filter(|_| e.name.is_empty())
+                        .unwrap_or(&e.name)
+                })
+                .map(String::as_str)
+                .collect(),
+            small: element.is_none_or(|e| look.frame(e).is_none_or(|f| f.w < ICON || f.h < ICON)),
+        };
+        safety::goes_ahead(class, action, target, &around)
+    }
+
     /// The mode, the gate and the person, in this order.
     async fn allow(
         &mut self,
@@ -1284,7 +1450,7 @@ impl Run {
             t.read_ms = t.read_ms.map(|r| r + read);
         }
         let now = again.action(command);
-        if now != (action, target) || safety::classify(&now.0, Some(&now.1)) != class {
+        if now != (action, target) || self.judge(&now.0, &now.1) != class {
             let why = "It changed while you were asked, so it was not done.";
             return Ok(Allowed::Changed(why));
         }
@@ -1332,7 +1498,8 @@ impl Run {
             // A page or a message can ask for a visit to an address of its
             // own, with what it wants to know in it.
             let on_screen = seen.words().any(|w| w.to_lowercase().contains(&host));
-            if on_screen && !self.task.to_lowercase().contains(&host) {
+            let known = self.config.auto && harmless_address(address.as_deref(), seen, &self.task);
+            if on_screen && !known && !self.task.to_lowercase().contains(&host) {
                 class = Classification {
                     risk: Risk::Confirm,
                     kind: Some(RiskKind::UnknownTarget),
@@ -1403,6 +1570,8 @@ impl Run {
             done: Instant::now(),
             changed: changed || shown,
             what: command.to_string(),
+            selected: false,
+            ends: shown,
         });
         if self.config.mode == Mode::Drive {
             self.cursor = self.desk.cursor().await;
@@ -1640,6 +1809,8 @@ impl Run {
             done: Instant::now(),
             changed: true,
             what: String::new(),
+            selected: false,
+            ends: false,
         });
         self.emit(ActEvent::Overlay {
             shape: Shape::Clear,
@@ -1953,6 +2124,59 @@ fn brief(command: &Command) -> String {
 }
 
 /// The driver's reason. Its own words are for programs that use it.
+/// `type #12` fills in a field of one line, whatever it held. Without a
+/// number the text goes where the cursor is, and longer texts are added to,
+/// unless the text begins with all that is there: then it was written anew.
+fn replaces(command: &Command, field: Option<&Element>, target: &Target) -> bool {
+    let Command::Type {
+        element: Some(_),
+        text,
+    } = command
+    else {
+        return false;
+    };
+    let held = field.and_then(|e| e.value.as_deref()).unwrap_or("");
+    // A longer one was cut when it was read, and is more than a name.
+    if held.is_empty() || held.chars().count() >= 100 && !safety::is_search_box(target) {
+        return false;
+    }
+    let letters = |s: &str| s.split_whitespace().collect::<String>();
+    let anew = (3..100).contains(&held.chars().count())
+        && takes_text(target.role.as_deref().unwrap_or(""))
+        && letters(text).starts_with(&letters(held));
+    anew || (!text.contains('\n') && safety::is_one_line(target))
+}
+
+/// The keys for "12*7=". None for a text with anything else in it.
+fn sum(command: &Command) -> Option<Vec<Command>> {
+    let Command::Type { text, .. } = command else {
+        return None;
+    };
+    let keys = text.chars().filter(|c| *c != ' ').map(|c| {
+        // These have no name of their own at the driver.
+        let shifted = match c {
+            '*' => Some("8"),
+            '(' => Some("9"),
+            ')' => Some("0"),
+            '%' => Some("5"),
+            _ => None,
+        };
+        let keys = match shifted {
+            Some(key) => vec!["shift".to_string(), key.to_string()],
+            None if "0123456789.,+-/=".contains(c) => vec![c.to_string()],
+            None => return None,
+        };
+        Some(Command::Key { keys })
+    });
+    keys.collect::<Option<Vec<_>>>()
+        .filter(|keys| !keys.is_empty() && keys.len() <= 40)
+}
+
+fn quits(command: &Command) -> bool {
+    matches!(command, Command::Key { keys }
+        if matches!(keys.join("+").as_str(), "cmd+q" | "ctrl+q" | "alt+f4"))
+}
+
 /// Did all of `text` get into a field that held `was` and holds `now`? A no is
 /// not certain: a field can keep what it holds to itself, or change it.
 fn arrived(was: Option<&str>, now: Option<&str>, text: &str) -> bool {
@@ -2015,6 +2239,37 @@ const WEB_ENDINGS: &[&str] = &[
     "com", "org", "net", "io", "dev", "ai", "online", "edu", "gov", "co", "uk", "de", "fr", "in",
     "eu", "us", "ca", "au", "nl", "es", "it", "ch", "at", "se", "no", "jp", "br", "me", "tv",
 ];
+
+/// An address that nobody could learn anything from: a page of a known site,
+/// or one of the site that is open, named in the person's own words. Not one
+/// that is only shown: a page can offer a link for every answer it wants.
+fn harmless_address(address: Option<&str>, seen: &Look, task: &str) -> bool {
+    address.is_some_and(|address| {
+        crate::sites::is_front_or_search(address)
+            || page_of_this_site(address, seen.url.as_deref().unwrap_or(""), task)
+    })
+}
+
+fn page_of_this_site(address: &str, open: &str, task: &str) -> bool {
+    let words = |s: &str| {
+        let s = s.to_lowercase();
+        let words = s.split(|c: char| !c.is_alphanumeric());
+        let words = words.filter(|w| !w.is_empty()).map(str::to_string);
+        words.collect::<Vec<_>>()
+    };
+    let Ok(url) = reqwest::Url::parse(address) else {
+        return false;
+    };
+    let known: Vec<String> = [words(open), words(task)].concat();
+    host(address).is_some()
+        && host(address) == host(open)
+        && url.username().is_empty()
+        && url.query().is_none()
+        && url.fragment().is_none()
+        && words(url.path()).iter().all(|w| known.contains(w))
+        // "Tell me the plan, do not delete my account" names that page too.
+        && !safety::acts(url.path())
+}
 
 /// The host of a web address, lower case, without `www.`.
 fn host(url: &str) -> Option<String> {
@@ -2101,6 +2356,91 @@ mod tests {
             (None, None, " ", false),
         ] {
             assert_eq!(arrived(was, now, text), says, "{was:?} {now:?} {text:?}");
+        }
+    }
+
+    #[test]
+    fn a_sum_can_be_entered_key_by_key() {
+        let keys = |text: &str| {
+            let command = Command::Type {
+                element: None,
+                text: text.into(),
+            };
+            let keys = sum(&command)?.into_iter().map(|k| match k {
+                Command::Key { keys } => keys.join("+"),
+                other => panic!("{other:?}"),
+            });
+            Some(keys.collect::<Vec<_>>().join(" "))
+        };
+        assert_eq!(keys("12 * 7=").as_deref(), Some("1 2 shift+8 7 ="));
+        assert_eq!(
+            keys("(1+2)%").as_deref(),
+            Some("shift+9 1 + 2 shift+0 shift+5")
+        );
+        // It would be dropped, and 127 is not the answer.
+        assert_eq!(keys("12x7="), None);
+    }
+
+    #[test]
+    fn a_page_of_the_open_site_is_harmless_when_the_person_named_it() {
+        for path in [
+            "account/delete",
+            "account/log/out",
+            "logout",
+            "sign-out",
+            "unsubscribe",
+            "pay",
+            "app.dmg",
+        ] {
+            let task = format!("read this, do not {}", path.replace('/', " "));
+            let address = format!("https://shop.example/{path}");
+            assert!(
+                !page_of_this_site(&address, "https://shop.example/account", &task),
+                "{path}"
+            );
+        }
+        let open = "https://clipy.online/docs/recording";
+        let is = |address: &str| page_of_this_site(address, open, "go to Pricing");
+        assert!(is("https://clipy.online/pricing"));
+        assert!(is("https://clipy.online/docs/pricing"));
+        for address in [
+            "https://clipy.online/pricing?q=secret",
+            "https://clipy.online/secret",
+            // In two parts: the public export refuses anything shaped like an
+            // email address.
+            concat!("https://ada", "@clipy.online/pricing"),
+            "https://secret.clipy.online/pricing",
+            "https://other.example/pricing",
+        ] {
+            assert!(!is(address), "{address}");
+        }
+        let harmless = crate::sites::is_front_or_search;
+        assert!(harmless(
+            "https://www.google.com/search?q=top+screen+recorders"
+        ));
+        assert!(!harmless(
+            "https://docs.google.com/forms/d/x/formResponse?entry=secret"
+        ));
+        assert!(!harmless("https://www.google.com.evil.example/search?q=x"));
+        for address in [
+            "https://www.google.com/maps/search/../../url?q=https://evil.example/?d=1",
+            "https://www.google.com/maps/search/../../amp/s/evil.example/1",
+            "https://www.google.com/maps/search/a/b",
+            "https://www.google.com/search?q=x&btnI=1",
+            "https://duckduckgo.com/?q=!g+secret",
+            "https://duckduckgo.com/?q=%5Csecret",
+            "https://www.perplexity.ai/search?q=open+evil.example",
+            "http://www.google.com/search?q=x",
+        ] {
+            assert!(!harmless(address), "{address}");
+        }
+        for address in [
+            "https://www.google.com",
+            "https://www.google.com/maps/search/caf%C3%A9%20rome",
+            "https://mail.google.com/mail/#search/invoice",
+            "https://www.youtube.com/results?search_query=cats",
+        ] {
+            assert!(harmless(address), "{address}");
         }
     }
 

@@ -13,7 +13,10 @@
 //! back-out button names and the lookalike-letter reading in
 //! `src/freefall/decide/local.py`, regrouped here by kind. See NOTICE.
 
+mod auto;
 mod words;
+
+pub(crate) use auto::{acts, asks_too, goes_ahead, Around};
 
 use std::borrow::Cow;
 use std::sync::LazyLock;
@@ -115,7 +118,7 @@ const NONE: Classification = Classification {
     why: Cow::Borrowed(""),
 };
 
-fn confirm(kind: RiskKind) -> Classification {
+pub(crate) fn confirm(kind: RiskKind) -> Classification {
     confirm_because(kind, kind.why())
 }
 
@@ -284,9 +287,20 @@ macro_rules! patterns {
         pub(crate) fn prepare() {
             $(LazyLock::force(&$name);)*
             LazyLock::force(&WORD_PATTERNS);
+            auto::prepare();
         }
     };
 }
+
+macro_rules! patterns_only {
+    ($($(#[$doc:meta])* $name:ident = $pattern:expr;)*) => {
+        $(static $name: LazyLock<Regex> = LazyLock::new(|| re($pattern));)*
+        pub(super) fn prepare() {
+            $(LazyLock::force(&$name);)*
+        }
+    };
+}
+use patterns_only;
 
 /// Zero-width and other invisible marks an app or a page can hide in a word.
 fn invisible(c: char) -> bool {
@@ -427,6 +441,12 @@ patterns! {
     CHAT_APPS = r"(?i)(?:slack|messages|whatsapp|telegram|discord|teams|signal|messenger|wechat|line|skype|mail|outlook|thunderbird|geary|evolution|element|mattermost|zulip|intercom|linkedin|gmail)";
     CHAT_FIELD = r"(?i)(?:message|reply|comment|chat|compose|say something|type here|what's happening|post|email body|note to)";
     SEARCH_FIELD = r"(?i)(?:search|filter|find|address|url|location|look ?up|go to|query|buscar|suche|recherch|rechercher|поиск|搜索|検索|검색)";
+    // Named for nothing else: "Research notes" and "Query editor" are not.
+    SEARCH_BOX = r"^(?:search|filter|find|buscar|suche|suchen|rechercher|cerca|pesquisar|поиск|搜索|検索|검색)(?:$|[^\p{L}])";
+    // Fields that take one name after the other.
+    SEVERAL = r"^(?:to|cc|bcc)(?:$|[^\p{L}])|recipient|attendee|invitee|guest|people|participant|member|tags?$|labels?$";
+    // Fields of one line that hold more than one thing said.
+    LONGER = r"(?:^|[^\p{L}])(?:notes?|description|details|bio|caption|instructions|query|script)(?:$|[^\p{L}])";
     // Windows that ask the person for the computer's own permission.
     OS_PROMPT_APPS = r"(?i)^(?:securityagent|coreauthui|authorizationhost|coreservicesuiagent|usernotificationcenter|universalaccessauthwarn|tccd|consent(?:\.exe)?|credentialuibroker(?:\.exe)?|logonui(?:\.exe)?|polkit-(?:gnome|kde|mate).*|polkitd|lxpolkit|hyprpolkitagent|xfce-polkit|gcr-prompter|ksshaskpass|ssh-askpass|kwalletd[0-9]*|pinentry.*|gksudo|kdesu(?:do)?)$";
     OS_PROMPT_TEXT = r"(?i)(?:user account control|do you want to allow this app to make changes|would like to (?:access|record|control|receive|use)|wants to make changes|wants to use your confidential information|authentication (?:is )?(?:required|needed)|enter (?:your|an administrator(?:'s)?) password|administrator(?:'s)? (?:name|user name) and password|type (?:your|the) password to allow)";
@@ -594,6 +614,39 @@ const TOGGLE_ROLES: &[&str] = &[
 /// Can text be typed into this role?
 pub(crate) fn takes_text(role: Option<&str>) -> bool {
     TEXT_ROLES.contains(&norm_role(role).as_str())
+}
+
+/// A field of one line, which holds one thing: a name, a search. Not a
+/// message, a note or a document.
+pub(crate) fn is_one_line(t: &Target) -> bool {
+    let role = norm_role(t.role.as_deref());
+    let names: Vec<String> = t.names().into_iter().map(normalize).collect();
+    let single = [
+        "textfield",
+        "searchfield",
+        "searchbox",
+        "combobox",
+        "editcombobox",
+        "entry",
+    ];
+    // Search boxes on the web are often drawn as a small text area.
+    let search =
+        TEXT_ROLES.contains(&role.as_str()) && names.iter().any(|n| SEARCH_BOX.is_match(n));
+    !is_terminal(t)
+        && !names
+            .iter()
+            .any(|n| CHAT_FIELD.is_match(n) || SEVERAL.is_match(n) || LONGER.is_match(n))
+        && (single.contains(&role.as_str()) || search)
+}
+
+/// A box for a search or an address. What it holds is never worth keeping.
+pub(crate) fn is_search_box(t: &Target) -> bool {
+    let role = norm_role(t.role.as_deref());
+    matches!(role.as_str(), "searchfield" | "searchbox")
+        || t.names().iter().any(|n| {
+            let name = normalize(n);
+            SEARCH_BOX.is_match(&name) || name.contains("search bar")
+        })
 }
 
 /// Is this role a surface or container that does not say what is at a point?

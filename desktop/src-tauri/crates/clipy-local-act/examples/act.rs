@@ -47,6 +47,7 @@ async fn main() {
     config.runs_dir = std::env::temp_dir().join("clipy-act-example");
     config.may_come_forward = std::env::var_os("ACT_FORWARD").is_some();
     config.system_open = true;
+    config.auto = std::env::var_os("ACT_ASK").is_none();
     config.focus = args.get(3).map(|pid| WindowRef {
         pid: pid.parse().expect("a process id"),
         window_id: None,

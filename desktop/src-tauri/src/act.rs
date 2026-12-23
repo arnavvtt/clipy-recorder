@@ -218,6 +218,7 @@ fn run_config(
     let mut config = ActConfig::new(stored.effective_mode(), planner);
     config.record = !stored.skip_recording;
     config.may_come_forward = stored.drive_allowed;
+    config.auto = true;
     config.system_open = !made_up();
     config.picker = on_device::picker();
     // The made-up run brings its own window, with a name for the card.

@@ -2635,6 +2635,9 @@ pub(crate) fn show_cursor_trail_overlay<R: tauri::Runtime + 'static>(
             let mut capture_scale = capture_point_scale;
             let mut displays: Vec<SourceHighlightRectDto> = Vec::new();
             let mut retry_at: Option<Instant> = None;
+            let mut controls = crate::recording_controls::ControlsWatch::default();
+            // A Flare stroke is on the canvas and has not been lifted.
+            let mut stroke_down = false;
             #[cfg(target_os = "windows")]
             let mut flare_ticks: u32 = 0;
             while !stop_for_thread.load(Ordering::Relaxed) {
@@ -2747,8 +2750,17 @@ pub(crate) fn show_cursor_trail_overlay<R: tauri::Runtime + 'static>(
                         }
                     }
                 }
-                if control_held {
+                // The dock, its pen palette and the notes sit above the
+                // overlay and take the mouse, so using them is not pointing
+                // at anything: a Flare pauses there.
+                let on_controls = controls.update(
+                    &setup_app,
+                    control_held,
+                    pointer.map(|(x, y)| (f64::from(x), f64::from(y))),
+                );
+                if control_held && !on_controls {
                     if let Some((x, y)) = pointer {
+                        stroke_down = true;
                         let _ = setup_app.emit_to(
                             "cursor-trail",
                             "cursor-trail-point",
@@ -2759,9 +2771,11 @@ pub(crate) fn show_cursor_trail_overlay<R: tauri::Runtime + 'static>(
                             }),
                         );
                     }
-                } else if control_was_held {
-                    // Lift the pen between holds so the next sweep starts a
-                    // fresh stroke instead of joining the last one.
+                } else if stroke_down {
+                    // Lift the pen between holds, and over the controls, so
+                    // the next sweep starts a fresh stroke instead of joining
+                    // the last one.
+                    stroke_down = false;
                     let _ = setup_app.emit_to(
                         "cursor-trail",
                         "cursor-trail-point",

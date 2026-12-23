@@ -34,6 +34,11 @@ const FIRST_CHANGE: Duration = Duration::from_millis(300);
 const SETTLE_CAP: Duration = Duration::from_millis(1500);
 /// How long an app may take to show its window.
 const LAUNCH: Duration = Duration::from_secs(10);
+/// A page comes up in a browser window that is open, or in a new one. The new
+/// one is there before this.
+const NEW_WINDOW: Duration = Duration::from_millis(200);
+/// How long an app may take to quit.
+const QUITS: Duration = Duration::from_millis(900);
 /// An app started in the background can come up without a window. Asked again,
 /// it shows one, like a click on its Dock icon does.
 const ASK_AGAIN: [Duration; 2] = [Duration::from_millis(2500), Duration::from_secs(6)];
@@ -83,7 +88,11 @@ const BROWSERS: &[&str] = &[
 ];
 
 fn is_browser(w: &Window) -> bool {
-    let app = w.app.to_lowercase();
+    is_browser_name(&w.app)
+}
+
+pub(crate) fn is_browser_name(app: &str) -> bool {
+    let app = app.to_lowercase();
     app.split(|c: char| !c.is_alphanumeric())
         .any(|word| BROWSERS.contains(&word))
         || app == "tor browser"
@@ -430,6 +439,10 @@ impl Desk {
             Start::Page(_) => LAUNCH / 2,
             _ => LAUNCH,
         };
+        let moved_after = match &how {
+            Start::Page(_) => NEW_WINDOW,
+            _ => LAUNCH / 5,
+        };
         let mut pid = None;
         if !args.is_null() {
             let reply = client.call("launch_app", args.clone()).await?;
@@ -447,7 +460,7 @@ impl Desk {
                 fits(w) && old.is_some_and(|b| b.title != w.title)
             });
             let found = own.or(windows.iter().filter(new).find(fits));
-            if let Some(w) = found.or(moved.filter(|_| start.elapsed() > LAUNCH / 5)) {
+            if let Some(w) = found.or(moved.filter(|_| start.elapsed() > moved_after)) {
                 self.stack = vec![w.clone()];
                 self.known = windows.iter().map(|w| w.id).collect();
                 return Ok(true);
@@ -465,6 +478,23 @@ impl Desk {
                 }
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// Did the window close, or with `all` every window of its app? An app
+    /// takes a moment to quit.
+    pub async fn gone(&self, w: &Window, all: bool) -> Result<bool, DriverError> {
+        let start = Instant::now();
+        loop {
+            let windows = self.windows().await?;
+            let mut left = windows.iter();
+            if !left.any(|o| o.id == w.id || (all && o.pid == w.pid)) {
+                return Ok(true);
+            }
+            if start.elapsed() > QUITS {
+                return Ok(false);
+            }
+            tokio::time::sleep(2 * TICK).await;
         }
     }
 

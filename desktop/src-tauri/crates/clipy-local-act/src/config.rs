@@ -156,6 +156,9 @@ pub struct ActConfig {
     /// brought to the front, once it did not react. The person has to have
     /// allowed that. Off: the run says so and ends.
     pub may_come_forward: bool,
+    /// Go ahead without a yes where that is safe enough: see
+    /// `safety::goes_ahead`. Off: every action the gate asks about is asked.
+    pub auto: bool,
     /// Mac: apps and pages are opened by the system itself, which takes no
     /// time, and a task that is only that needs no driver. Off in tests.
     pub system_open: bool,
@@ -181,6 +184,7 @@ impl ActConfig {
             focus: None,
             ffmpeg: None,
             may_come_forward: false,
+            auto: false,
             system_open: false,
             picker: None,
         }

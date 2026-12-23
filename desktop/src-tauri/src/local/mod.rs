@@ -5222,7 +5222,15 @@ mod tests {
         assert!((1_900..=3_200).contains(&duration_ms), "{duration_ms}");
         assert_eq!(metadata["mode"], "local");
         assert!(dir.path().join("recording.arec").is_file());
-        assert_eq!(std::fs::read(&video).unwrap(), bytes, "the video is left as it was");
+        // Linux also fills in the movie's length (`finish`), and nothing else.
+        let expected = dir.path().join("expected.mp4");
+        std::fs::write(&expected, bytes).unwrap();
+        #[cfg(target_os = "linux")]
+        assert!(crate::mp4_boxes::fill_movie_duration_in(&expected, duration_ms));
+        assert!(
+            std::fs::read(&video).unwrap() == std::fs::read(&expected).unwrap(),
+            "the video is left as it was"
+        );
     }
 
     #[test]
