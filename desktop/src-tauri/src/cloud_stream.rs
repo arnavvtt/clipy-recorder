@@ -1027,6 +1027,15 @@ mod tests {
         let (tx, rx) = mpsc::unbounded_channel();
         tx.send(vec![0.1; PIECE_SAMPLES + 1]).unwrap();
         let task = tokio::spawn(async move { run_clip(clip, &[], rx).await });
+        // Windows takes about two seconds to say that nothing listens there, so
+        // the piece goes the usual way only with its second copy.
+        let arrived = async {
+            while seen.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), arrived).await.expect("the piece never arrived");
+        // Its answer comes back before the release.
         tokio::time::sleep(Duration::from_millis(100)).await;
         drop(tx);
         assert_eq!(task.await.unwrap().unwrap().segments[0]["text"], "Move it right.");
