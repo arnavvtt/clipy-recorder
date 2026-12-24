@@ -26,6 +26,11 @@
 //! the audio goes to Clipy in pieces while the key is held (`run_clip`) and
 //! only the last piece is left to send at the release.
 //!
+//! That account's newer apps get an ElevenLabs stream instead (`run_scribe`,
+//! `lib/stt/scribeStream.ts`): a single-use token and the URL to open with it.
+//! It hears the words live and leaves out the fillers, so no model cleans them
+//! after the release.
+//!
 //! Only Clipy cloud streams; a provider with the user's own key keeps the
 //! batch request (`CloudDictation` in `talk.rs`). On Windows and Linux the
 //! capture is `mod win` in `dictation.rs`; Clipy Local never streams (it has
@@ -64,6 +69,11 @@ const FINAL_WAIT: Duration = Duration::from_millis(2_500);
 /// (`CLOUD_DICTATION_BASE_WAIT_MS` in `talk.rs`).
 const CLIP_BASE_WAIT: Duration = Duration::from_secs(4);
 const CLIP_MAX_WAIT: Duration = Duration::from_secs(30);
+/// How long the paste waits for Gemma to clean the words, plus 2 ms a
+/// character, and when a second copy goes the other way.
+const CLEANUP_BASE_WAIT: Duration = Duration::from_millis(2_000);
+const CLEANUP_MAX_WAIT: Duration = Duration::from_secs(5);
+const SECOND_CLEANUP: Duration = Duration::from_millis(1_200);
 /// Half a second of audio: the least worth a request of its own.
 const PIECE_SAMPLES: usize = PCM_RATE as usize / 2;
 /// Ten seconds: the most in one request, when a slow connection fell behind.
@@ -82,6 +92,11 @@ const SECOND_TOKEN: Duration = Duration::from_millis(1_200);
 /// The same for a piece, which nobody is waiting for yet.
 const SECOND_PIECE: Duration = Duration::from_millis(800);
 
+/// ElevenLabs gets the audio in tenths of a second.
+const SCRIBE_BLOCK: usize = PCM_RATE as usize / 10;
+/// It refuses to finish on less than 0.3 s of new audio.
+const SCRIBE_MIN_COMMIT: usize = PCM_RATE as usize * 3 / 10;
+
 /// How long to give the first copy: longer for a big one, as two at once
 /// would slow each other down. About 2 Mbit/s.
 fn second_after(base: Duration, bytes: usize) -> Duration {
@@ -95,6 +110,12 @@ static DIRECT: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::ne
 /// The capture thread's end of the stream.
 pub(crate) struct Feed(mpsc::UnboundedSender<Vec<f32>>, Arc<Progress>);
 
+impl Drop for Feed {
+    fn drop(&mut self) {
+        let _ = self.1.released.set(Instant::now());
+    }
+}
+
 /// What the paste needs to know to wait long enough.
 #[derive(Default)]
 struct Progress {
@@ -102,6 +123,8 @@ struct Progress {
     clip: AtomicBool,
     /// Samples captured so far.
     samples: AtomicU64,
+    /// When the capture ended.
+    released: std::sync::OnceLock<Instant>,
 }
 
 impl Progress {
@@ -152,6 +175,79 @@ pub(crate) enum Outcome {
 pub(crate) struct Heard {
     pub(crate) segments: Vec<Value>,
     pub(crate) language: Option<String>,
+    /// Set for words that nothing has cleaned yet.
+    cleanup: Option<Cleanup>,
+}
+
+/// Asks Clipy to clean finished words with Gemma (`mode: "cleanup"` of
+/// `/v1/style`), as it does by itself for a clip.
+struct Cleanup {
+    http: reqwest::Client,
+    /// Clipy directly, then the usual way. The same twice when there is only one.
+    bases: [String; 2],
+    bearer: String,
+    words: Vec<String>,
+    /// Every dictation, not only one the speaker corrected.
+    all: bool,
+}
+
+impl Cleanup {
+    /// The segments cleaned, or as they were: nothing to fix, a failure, or
+    /// no answer in time.
+    async fn apply(self, segments: Vec<Value>) -> Vec<Value> {
+        let Some(text) = crate::local::segments_words(&segments) else { return segments };
+        if !self.all && !corrects_itself(&text) {
+            return segments;
+        }
+        let started = Instant::now();
+        let chars = text.chars().count();
+        let wait = (CLEANUP_BASE_WAIT + Duration::from_millis(2 * chars as u64)).min(CLEANUP_MAX_WAIT);
+        let body = json!({ "text": text, "mode": "cleanup", "keyterms": keyterms(&self.words) });
+        let ask = |base: &str| {
+            let request = self
+                .http
+                .post(format!("{}/api/stt/v1/style", base.trim_end_matches('/')))
+                .timeout(wait)
+                .bearer_auth(&self.bearer)
+                .json(&body);
+            async move { request.send().await?.error_for_status()?.json::<Value>().await }
+        };
+        let answer = tokio::time::timeout(wait, twice(ask(&self.bases[0]), ask(&self.bases[1]), SECOND_CLEANUP)).await;
+        let cleaned = match &answer {
+            Ok(Ok(answer)) => answer["text"].as_str().map(str::trim).filter(|text| !text.is_empty()),
+            _ => None,
+        };
+        // Counts and milliseconds only, never words.
+        tracing::info!(
+            chars,
+            took_ms = started.elapsed().as_millis() as u64,
+            answered = cleaned.is_some(),
+            "streamed dictation cleanup"
+        );
+        match cleaned {
+            Some(cleaned) => {
+                let end_ms = segments.last().map_or(json!(0), |last| last["endMs"].clone());
+                vec![json!({ "startMs": 0, "endMs": end_ms, "text": cleaned })]
+            }
+            None => segments,
+        }
+    }
+}
+
+/// Whether the speaker may have changed their mind part way ("6:00. No,
+/// 6:30."). Too many costs a short wait; the model decides. The words are
+/// English, so any other script is always asked about.
+fn corrects_itself(text: &str) -> bool {
+    static CUE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let cue = CUE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?is)\b(no|wait|actually|sorry|scratch|oops|instead|correction|i mean|i meant|or rather|make that|not\b.*\bbut)\b|\.\.\.|…|--|—",
+        )
+        .expect("a valid pattern")
+    });
+    // Past the Latin letters, except the accented ones Vietnamese uses.
+    let other_script = |c: char| c.is_alphabetic() && c > '\u{24F}' && !('\u{1E00}'..='\u{1EFF}').contains(&c);
+    cue.is_match(text) || text.chars().any(other_script)
 }
 
 /// Opens a stream when "Transcribe with" is Clipy cloud and someone is signed
@@ -213,7 +309,7 @@ impl Stream {
             let left = self.progress.clip_wait().saturating_sub(started.elapsed());
             answer = tokio::time::timeout(left, task).await;
         }
-        let heard = match answer {
+        let mut heard = match answer {
             Err(_) => {
                 // Dropping `self` stops the stream.
                 tracing::warn!("streamed dictation too slow, using this computer's words");
@@ -238,6 +334,9 @@ impl Stream {
         );
         if heard.segments.is_empty() {
             return Outcome::Failed;
+        }
+        if let Some(cleanup) = heard.cleanup.take() {
+            heard.segments = cleanup.apply(heard.segments).await;
         }
         Outcome::Heard(crate::dictation::ModelHeard::Heard {
             segments: heard.segments,
@@ -274,15 +373,17 @@ async fn run(
     // One client for every take, so the token request reuses the connection
     // the last take opened instead of a new TLS handshake on the key press.
     let http = shared_client().context("streaming client")?;
-    // Reports what reached Deepgram when this task ends in any way,
+    // Reports what reached the stream when this task ends in any way,
     // including an abort (Esc, a slow answer dropped by `heard`).
-    let usage = UsageReport {
+    let mut usage = UsageReport {
         http: http.clone(),
         base_url: base_url.clone(),
         bearer: bearer.clone(),
         sent_samples: Arc::new(AtomicU64::new(0)),
         token_ms: Arc::new(AtomicU64::new(UNSET)),
         open_ms: Arc::new(AtomicU64::new(UNSET)),
+        release_ms: AtomicU64::new(UNSET),
+        engine: "deepgram",
     };
     let sent_samples = usage.sent_samples.clone();
     let token_started = Instant::now();
@@ -312,7 +413,8 @@ async fn run(
         .json()
         .await
         .context("streaming token answer")?;
-    let direct_url = crate::upload::validated_direct_origin(&base_url, grant["clip"]["directBase"].as_str());
+    let direct_base = grant["clip"]["directBase"].as_str().or_else(|| grant["directBase"].as_str());
+    let direct_url = crate::upload::validated_direct_origin(&base_url, direct_base);
     if let Ok(mut known) = DIRECT.lock() {
         *known = direct_url.clone().map(|direct| (base_url.clone(), direct));
     }
@@ -329,6 +431,27 @@ async fn run(
         };
         return run_clip(clip, &words, audio).await;
     }
+    if let Some(url) = scribe_url(&grant) {
+        usage.engine = "scribe";
+        usage.token_ms.store(token_started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        allowed.await.map_err(|_| anyhow!("dictation was not allowed"))?;
+        let segments = run_scribe(url, audio, &usage).await?;
+        if let Some(released) = progress.released.get() {
+            usage.release_ms.store(released.elapsed().as_millis() as u64, Ordering::Relaxed);
+        }
+        let cleanup = grant["scribe"]["cleanup"].as_str().filter(|mode| matches!(*mode, "fixes" | "all"));
+        return Ok(Heard {
+            segments,
+            language: grant["scribe"]["language"].as_str().map(str::to_string),
+            cleanup: cleanup.map(|mode| Cleanup {
+                http,
+                bases: [direct_url.unwrap_or_else(|| base_url.clone()), base_url],
+                bearer,
+                words,
+                all: mode == "all",
+            }),
+        });
+    }
     let token = grant["access_token"]
         .as_str()
         .ok_or_else(|| anyhow!("streaming token missing"))?;
@@ -338,9 +461,6 @@ async fn run(
     // dictation aborts the task here.
     allowed.await.map_err(|_| anyhow!("dictation was not allowed"))?;
 
-    // A second install (or one by another part of the app) is fine.
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let connector = platform_tls().context("streaming TLS")?;
     let url = server_listen_url(&grant).unwrap_or_else(|| listen_url(model, &choice.fallback, &words));
     let mut request = url
         .into_client_request()
@@ -350,13 +470,7 @@ async fn run(
         HeaderValue::from_str(&format!("bearer, {token}")).context("streaming token header")?,
     );
     let open_started = Instant::now();
-    let (socket, _) = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector)),
-    )
-    .await
-    .map_err(|_| anyhow!("streaming connection timed out"))?
-    .context("streaming connection")?;
+    let socket = open_socket(request).await?;
     usage.open_ms.store(open_started.elapsed().as_millis() as u64, Ordering::Relaxed);
     let (mut write, mut read) = socket.split();
 
@@ -393,9 +507,164 @@ async fn run(
     sent?;
     let finals = finals?;
     Ok(Heard {
+        cleanup: None,
         language: spoken_language(&finals),
         segments: finals.into_iter().map(|(segment, _)| segment).collect(),
     })
+}
+
+type Socket = tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
+
+async fn open_socket(request: impl IntoClientRequest + Unpin) -> Result<Socket> {
+    // A second install (or one by another part of the app) is fine.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let connector = platform_tls().context("streaming TLS")?;
+    let open = tokio_tungstenite::connect_async_tls_with_config(request, None, false, Some(connector));
+    let (socket, _) = tokio::time::timeout(CONNECT_TIMEOUT, open)
+        .await
+        .map_err(|_| anyhow!("streaming connection timed out"))?
+        .context("streaming connection")?;
+    Ok(socket)
+}
+
+/// The ElevenLabs stream from the token answer, with its token, only when it
+/// is one of their own hosts over TLS.
+fn scribe_url(grant: &Value) -> Option<String> {
+    let mut url = url::Url::parse(grant["scribe"]["url"].as_str()?).ok()?;
+    let host = url.host_str()?.to_ascii_lowercase();
+    if url.scheme() != "wss" || !(host == "elevenlabs.io" || host.ends_with(".elevenlabs.io")) {
+        return None;
+    }
+    url.query_pairs_mut().append_pair("token", grant["scribe"]["token"].as_str()?);
+    Some(url.into())
+}
+
+/// Where a long dictation is cut. ElevenLabs cuts by itself after about 36 s,
+/// mid-word, so this looks for a pause well before that.
+#[derive(Default)]
+struct Cuts {
+    /// Samples since the last cut.
+    samples: usize,
+    /// The levels of those blocks, added up. Their average is little moved by
+    /// one bang on the desk.
+    levels: f32,
+    quiet_blocks: usize,
+}
+
+impl Cuts {
+    /// Whether to cut after `block`.
+    fn after(&mut self, block: &[f32]) -> bool {
+        let level = (block.iter().map(|s| s * s).sum::<f32>() / block.len() as f32).sqrt();
+        self.samples += block.len();
+        self.levels += level;
+        let average = self.levels * SCRIBE_BLOCK as f32 / self.samples as f32;
+        self.quiet_blocks = if level < average / 3.0 { self.quiet_blocks + 1 } else { 0 };
+        let cut = match self.samples / PCM_RATE as usize {
+            0..15 => false,
+            15..24 => self.quiet_blocks >= 6,
+            24..30 => self.quiet_blocks >= 3,
+            _ => true,
+        };
+        if cut {
+            *self = Self::default();
+        }
+        cut
+    }
+}
+
+/// Streams the audio to ElevenLabs and returns the words it settled on.
+async fn run_scribe(
+    url: String,
+    mut audio: mpsc::UnboundedReceiver<Vec<f32>>,
+    usage: &UsageReport,
+) -> Result<Vec<Value>> {
+    let open_started = Instant::now();
+    let mut socket = open_socket(url).await?;
+    // It takes audio only after it says so.
+    tokio::time::timeout(CONNECT_TIMEOUT, async {
+        while let Some(message) = socket.next().await {
+            if scribe_event(&message?)?.is_some_and(|event| event["message_type"] == "session_started") {
+                return Ok(());
+            }
+        }
+        Err(anyhow!("streaming connection closed"))
+    })
+    .await
+    .map_err(|_| anyhow!("streaming session timed out"))??;
+    usage.open_ms.store(open_started.elapsed().as_millis() as u64, Ordering::Relaxed);
+    let (mut write, mut read) = socket.split();
+    // How many texts are due in all, known at the release.
+    let due = AtomicU64::new(UNSET);
+
+    let send = async {
+        let mut waiting: Vec<f32> = Vec::new();
+        let mut cuts = Cuts::default();
+        let mut commits = 0;
+        while let Some(samples) = audio.recv().await {
+            waiting.extend(samples);
+            while waiting.len() > SCRIBE_BLOCK {
+                let rest = waiting.split_off(SCRIBE_BLOCK);
+                let block = std::mem::replace(&mut waiting, rest);
+                let cut = cuts.after(&block);
+                commits += u64::from(cut);
+                write.send(scribe_audio(&block, cut)).await?;
+                usage.sent_samples.fetch_add(block.len() as u64, Ordering::Relaxed);
+            }
+        }
+        if waiting.is_empty() {
+            return Err(anyhow!("no audio was captured"));
+        }
+        usage.sent_samples.fetch_add(waiting.len() as u64, Ordering::Relaxed);
+        let short = SCRIBE_MIN_COMMIT.saturating_sub(cuts.samples + waiting.len());
+        waiting.resize(waiting.len() + short, 0.0);
+        due.store(commits + 1, Ordering::Relaxed);
+        write.send(scribe_audio(&waiting, true)).await?;
+        Ok(())
+    };
+    let receive = async {
+        let mut segments: Vec<Value> = Vec::new();
+        let (mut texts, mut start_ms) = (0, 0);
+        while let Some(message) = read.next().await {
+            let Some(event) = scribe_event(&message?)? else { continue };
+            if event["message_type"] != "committed_transcript" {
+                continue;
+            }
+            texts += 1;
+            let end_ms = usage.sent_samples.load(Ordering::Relaxed) * 1000 / u64::from(PCM_RATE);
+            let text = event["text"].as_str().unwrap_or("").trim();
+            if !text.is_empty() {
+                segments.push(json!({ "startMs": start_ms, "endMs": end_ms, "text": text }));
+                start_ms = end_ms;
+            }
+            if texts >= due.load(Ordering::Relaxed) {
+                return Ok(segments);
+            }
+        }
+        Err(anyhow!("streaming connection closed early"))
+    };
+    let ((), segments) = tokio::try_join!(send, receive)?;
+    Ok(segments)
+}
+
+/// A message's JSON; `None` when it has none, an error when it reports one.
+fn scribe_event(message: &Message) -> Result<Option<Value>> {
+    let Message::Text(text) = message else { return Ok(None) };
+    let Ok(event) = serde_json::from_str::<Value>(text.as_str()) else { return Ok(None) };
+    if event.get("error").is_some_and(|error| !error.is_null()) {
+        // Its kind only: the text could repeat what was sent.
+        return Err(anyhow!("streaming refused: {}", event["message_type"].as_str().unwrap_or("error")));
+    }
+    Ok(Some(event))
+}
+
+fn scribe_audio(samples: &[f32], commit: bool) -> Message {
+    use base64::Engine;
+    let audio = base64::engine::general_purpose::STANDARD.encode(pcm_bytes(samples));
+    Message::Text(
+        json!({ "message_type": "input_audio_chunk", "audio_base_64": audio, "commit": commit, "sample_rate": PCM_RATE })
+            .to_string()
+            .into(),
+    )
 }
 
 /// A dictation Clipy transcribes as one clip, sent in pieces.
@@ -570,6 +839,7 @@ fn clip_words(answer: &Value) -> Heard {
     let text = channel["alternatives"][0]["transcript"].as_str().unwrap_or("").trim();
     let end_ms = (answer["metadata"]["duration"].as_f64().unwrap_or(0.0) * 1000.0).round() as u64;
     Heard {
+        cleanup: None,
         segments: if text.is_empty() {
             Vec::new()
         } else {
@@ -592,12 +862,21 @@ struct UsageReport {
     /// Milliseconds the token request and the socket opening took, or `UNSET`.
     token_ms: Arc<AtomicU64>,
     open_ms: Arc<AtomicU64>,
+    /// From the release to the last words, or `UNSET`.
+    release_ms: AtomicU64,
+    /// Whose stream it was.
+    engine: &'static str,
 }
 
 impl Drop for UsageReport {
     fn drop(&mut self) {
         let seconds = self.sent_samples.load(Ordering::Relaxed) as f64 / f64::from(PCM_RATE);
-        let take = take_report(self.token_ms.load(Ordering::Relaxed), self.open_ms.load(Ordering::Relaxed));
+        let mut take = take_report(self.token_ms.load(Ordering::Relaxed), self.open_ms.load(Ordering::Relaxed));
+        take["engine"] = json!(self.engine);
+        let release_ms = self.release_ms.load(Ordering::Relaxed);
+        if release_ms != UNSET {
+            take["releaseToTextMs"] = json!(release_ms);
+        }
         report_usage(
             self.http.clone(),
             std::mem::take(&mut self.base_url),
@@ -679,6 +958,7 @@ fn token_request(choice: &crate::dictation_language::StreamChoice, words: &[Stri
         "keyterms": keyterms(words),
         "client": client_name(),
         "pieces": true,
+        "scribe": true,
     })
 }
 
@@ -854,9 +1134,15 @@ mod tests {
         }
         let released = Instant::now();
         drop(tx);
-        let heard = task.await.unwrap().unwrap();
+        let mut heard = task.await.unwrap().unwrap();
+        println!("words after {} ms", released.elapsed().as_millis());
+        if let Some(cleanup) = heard.cleanup.take() {
+            heard.segments = cleanup.apply(heard.segments).await;
+        }
         let text: Vec<&str> = heard.segments.iter().filter_map(|s| s["text"].as_str()).collect();
         println!("after release: {} ms: {}", released.elapsed().as_millis(), text.join(" "));
+        // The usage report goes out on its own.
+        tokio::time::sleep(Duration::from_secs(1)).await;
         assert!(!heard.segments.is_empty());
     }
 
@@ -1086,7 +1372,7 @@ mod tests {
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 late.clip.store(clip, Ordering::Relaxed);
                 tokio::time::sleep(Duration::from_secs(8)).await;
-                Ok(Heard { segments: vec![json!({"startMs": 0, "endMs": 1, "text": "Done."})], language: None })
+                Ok(Heard { segments: vec![json!({"startMs": 0, "endMs": 1, "text": "Done."})], language: None, cleanup: None })
             });
             Stream {
                 task: Some(tauri::async_runtime::JoinHandle::Tokio(task)),
@@ -1099,6 +1385,192 @@ mod tests {
         let progress = Progress::default();
         progress.samples.store(u64::from(PCM_RATE) * 600, Ordering::Relaxed);
         assert_eq!(progress.clip_wait(), CLIP_MAX_WAIT);
+    }
+
+    /// A local stand-in for ElevenLabs. Answers each commit with "part N.",
+    /// or with `refusal`, and returns the audio and the commits it got.
+    async fn fake_scribe(refusal: Option<&'static str>) -> (String, tokio::task::JoinHandle<(Vec<u8>, usize)>) {
+        use base64::Engine;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
+            socket.send(Message::Text(r#"{"message_type":"session_started"}"#.into())).await.unwrap();
+            let (mut heard, mut commits) = (Vec::new(), 0);
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let chunk: Value = serde_json::from_str(text.as_str()).unwrap();
+                heard.extend(base64::engine::general_purpose::STANDARD.decode(chunk["audio_base_64"].as_str().unwrap()).unwrap());
+                if chunk["commit"] == true {
+                    commits += 1;
+                    let answer = refusal.map(str::to_string).unwrap_or_else(|| {
+                        json!({ "message_type": "committed_transcript", "text": format!("part {commits}.") }).to_string()
+                    });
+                    let _ = socket.send(Message::Text(answer.into())).await;
+                }
+            }
+            (heard, commits)
+        });
+        (url, server)
+    }
+
+    /// Reports nothing when dropped: no seconds are counted in a test server's name.
+    fn test_usage() -> UsageReport {
+        UsageReport {
+            http: reqwest::Client::new(),
+            base_url: "http://127.0.0.1:1".into(),
+            bearer: "t".into(),
+            sent_samples: Arc::default(),
+            token_ms: Arc::new(AtomicU64::new(UNSET)),
+            open_ms: Arc::new(AtomicU64::new(UNSET)),
+            release_ms: AtomicU64::new(UNSET),
+            engine: "scribe",
+        }
+    }
+
+    #[tokio::test]
+    async fn elevenlabs_gets_all_the_audio_and_every_part_comes_back() {
+        let (url, server) = fake_scribe(None).await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        // 40 s of speech with a pause at 17 s, in the odd sizes a microphone gives.
+        let samples: Vec<f32> = (0..640_000)
+            .map(|i| if (272_000..288_000).contains(&i) { 0.0 } else { (i as f32 * 0.1).sin() * 0.3 })
+            .collect();
+        for chunk in samples.chunks(777) {
+            tx.send(chunk.to_vec()).unwrap();
+        }
+        drop(tx);
+        let usage = test_usage();
+        let segments = run_scribe(url, rx, &usage).await.unwrap();
+        let texts: Vec<&str> = segments.iter().filter_map(|s| s["text"].as_str()).collect();
+        assert_eq!(texts, ["part 1.", "part 2."]);
+        assert_eq!(usage.sent_samples.swap(0, Ordering::Relaxed), 640_000);
+        assert_eq!(server.await.unwrap(), (pcm_bytes(&samples), 2));
+    }
+
+    #[tokio::test]
+    async fn a_tap_is_filled_up_to_what_elevenlabs_takes() {
+        let (url, server) = fake_scribe(None).await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(vec![0.2; 1_700]).unwrap();
+        drop(tx);
+        let usage = test_usage();
+        assert_eq!(run_scribe(url, rx, &usage).await.unwrap().len(), 1);
+        assert_eq!(usage.sent_samples.swap(0, Ordering::Relaxed), 1_700);
+        assert_eq!(server.await.unwrap().0.len(), SCRIBE_MIN_COMMIT * 2);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_ends_the_stream_without_its_text() {
+        let (url, _server) = fake_scribe(Some(r#"{"message_type":"rate_limited","error":"secret"}"#)).await;
+        let (tx, rx) = mpsc::unbounded_channel();
+        tx.send(vec![0.2; 8_000]).unwrap();
+        drop(tx);
+        let usage = test_usage();
+        let error = format!("{:#}", run_scribe(url, rx, &usage).await.unwrap_err());
+        usage.sent_samples.store(0, Ordering::Relaxed);
+        assert_eq!(error, "streaming refused: rate_limited");
+    }
+
+    fn cleanup_at(base: &str, all: bool) -> Cleanup {
+        Cleanup {
+            http: reqwest::Client::new(),
+            bases: ["http://127.0.0.1:1".into(), base.into()],
+            bearer: "t".into(),
+            words: vec!["Clipy".into()],
+            all,
+        }
+    }
+
+    /// Answers one cleanup with `status` and `body`, and returns what was asked.
+    async fn fake_cleanup(status: &'static str, body: &'static str) -> (String, tokio::task::JoinHandle<String>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut asked = Vec::new();
+            while !asked.ends_with(b"}") {
+                let mut chunk = [0; 4096];
+                let n = socket.read(&mut chunk).await.unwrap();
+                asked.extend_from_slice(&chunk[..n]);
+            }
+            let answer = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+            socket.write_all(answer.as_bytes()).await.unwrap();
+            String::from_utf8(asked).unwrap()
+        });
+        (base, server)
+    }
+
+    fn spoken(texts: &[&str]) -> Vec<Value> {
+        texts.iter().map(|text| json!({ "startMs": 0, "endMs": 900, "text": text })).collect()
+    }
+
+    #[tokio::test]
+    async fn a_correction_is_cleaned_even_when_the_direct_route_is_down() {
+        let (base, server) = fake_cleanup("200 OK", r#"{"text":"Be there at 6:30."}"#).await;
+        let cleaned = cleanup_at(&base, false).apply(spoken(&["Be there at 6:00.", "No, 6:30."])).await;
+        assert_eq!(cleaned, vec![json!({ "startMs": 0, "endMs": 900, "text": "Be there at 6:30." })]);
+        let asked = server.await.unwrap();
+        assert!(asked.starts_with("POST /api/stt/v1/style "));
+        for part in [r#""text":"Be there at 6:00. No, 6:30.""#, r#""mode":"cleanup""#, r#""keyterms":["Clipy"]"#] {
+            assert!(asked.contains(part), "{part}");
+        }
+    }
+
+    #[tokio::test]
+    async fn words_stay_as_heard_when_the_cleanup_fails_or_is_not_needed() {
+        let heard = spoken(&["Be there at 6:00. No, 6:30."]);
+        let (base, _server) = fake_cleanup("502 Bad Gateway", "{}").await;
+        assert_eq!(cleanup_at(&base, false).apply(heard.clone()).await, heard);
+        let plain = spoken(&["Send the notes to Rahul."]);
+        let (base, server) = fake_cleanup("200 OK", r#"{"text":"Send the notes to Rahul!"}"#).await;
+        // The answer waiting there would show had it been asked.
+        assert_eq!(cleanup_at(&base, false).apply(plain.clone()).await, plain);
+        assert_eq!(cleanup_at(&base, true).apply(plain).await[0]["text"], "Send the notes to Rahul!");
+        server.await.unwrap();
+    }
+
+    #[test]
+    fn a_change_of_mind_is_spotted() {
+        for text in [
+            "Be there at 6:00. No, 6:30.",
+            "Send it to Sam, I mean Rahul.",
+            "Buy milk... eggs.",
+            "It is not Tuesday but Wednesday.",
+            "कल मिलते हैं",
+        ] {
+            assert!(corrects_itself(text), "{text}");
+        }
+        for text in ["Send the notes to Rahul.", "I know a waiter in Noida.", "Café à Hội An, Jürgen.", ""] {
+            assert!(!corrects_itself(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_long_dictation_is_cut_at_a_pause_or_before_elevenlabs_does_it() {
+        let cut_at = |quiet: std::ops::Range<usize>| {
+            let mut cuts = Cuts::default();
+            (0..400).find(|i| cuts.after(&vec![if quiet.contains(i) { 0.001 } else { 0.2 }; SCRIBE_BLOCK]))
+        };
+        assert_eq!(cut_at(170..180), Some(175));
+        // A short pause counts only later, and one before 15 s not at all.
+        assert_eq!(cut_at(170..173), Some(299));
+        assert_eq!(cut_at(250..253), Some(252));
+        assert_eq!(cut_at(50..70), Some(299));
+    }
+
+    #[test]
+    fn only_an_elevenlabs_stream_url_gets_the_token() {
+        let grant = |url: &str| json!({ "scribe": { "url": url, "token": "a+b" } });
+        assert_eq!(
+            scribe_url(&grant("wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=m")).as_deref(),
+            Some("wss://api.elevenlabs.io/v1/speech-to-text/realtime?model_id=m&token=a%2Bb")
+        );
+        assert_eq!(scribe_url(&grant("ws://api.elevenlabs.io/v1")), None);
+        assert_eq!(scribe_url(&grant("wss://elevenlabs.io.evil.example/v1")), None);
+        assert_eq!(scribe_url(&json!({ "scribe": { "url": "wss://api.elevenlabs.io/v1" } })), None);
+        assert_eq!(scribe_url(&json!({ "clip": { "id": "c" } })), None);
     }
 
     #[test]
@@ -1151,6 +1623,7 @@ mod tests {
         assert_eq!(body["keyterms"], json!(["Codasera"]));
         assert_eq!(body["client"], json!(client_name()));
         assert_eq!(body["pieces"], json!(true));
+        assert_eq!(body["scribe"], json!(true));
         assert_eq!(token_request(&stream_choice(AUTO, None), &[])["languages"], json!([]));
         let mixed = token_request(&stream_choice(HINDI_ENGLISH, Some("en_IN")), &[]);
         assert_eq!(mixed["languages"], json!(["hi-IN", "en-IN"]));
