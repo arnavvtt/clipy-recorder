@@ -1340,7 +1340,7 @@ function ShowStep({ onBack, onNext }: { onBack: () => void; onNext: () => void }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const platform = talk?.platform ?? byPlatform({ mac: "mac" as const, windows: "windows" as const, linux: "linux" as const });
-  const defaultKey: TalkKey = platform === "mac" ? "option" : "right_shift";
+  const defaultKey: TalkKey = platform === "mac" ? "right_option" : "right_shift";
   const on = talk !== null && hasKey(talk.key);
   const key = inlineKeyLabel(on && talk ? talk.key : defaultKey, platform, t);
   const unsupported = talk !== null && !(talk.supported && talk.showSupported);

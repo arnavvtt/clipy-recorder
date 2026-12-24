@@ -284,6 +284,8 @@ windows = { version = "0.58", features = [
     # Clipboard history pastes into the previous window with SendInput; the
     # Dictate key is read with GetAsyncKeyState (`talk.rs`).
     "Win32_UI_Input_KeyboardAndMouse",
+    # FILTERKEYS: whether holding Right Shift turns on Filter Keys (`talk.rs`).
+    "Win32_UI_Accessibility",
     # GetModuleHandleW, for the low-level keyboard hook that takes Esc during
     # a Talk take or the window picker (`esc_swallow.rs`).
     "Win32_System_LibraryLoader",

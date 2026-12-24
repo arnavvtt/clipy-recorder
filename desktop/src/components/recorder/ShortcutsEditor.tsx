@@ -440,6 +440,22 @@ export function ShortcutsEditor({
         : t(`talk.keys.${k}`),
     );
 
+  /** What else answers to this key. Hidden while the field asks for a new one. */
+  const clashLine = (kind: TalkKind, key: TalkKey) => {
+    const clash = listening === kind ? undefined : talk?.clashes.find((one) => one.kind === kind);
+    if (!talk || !clash) return null;
+    const label = inlineKeyLabel(key, talk.platform, desktopT);
+    return (
+      <p id={`${id}-${kind}-clash`} role="status" className="text-[12px] leading-snug text-flash-600">
+        {clash.reason === "app"
+          ? t("talk.clash.app", { app: clash.app ?? "", key: label })
+          : clash.reason === "taken"
+            ? t("talk.clash.taken", { key: label })
+            : t("talk.clash.filterKeys", { key: label })}
+      </p>
+    );
+  };
+
   /** Keys to click while a talk field listens, for a hand that is not sure what works. */
   const choices = (kind: TalkKind) => {
     if (listening !== kind || !talk) return null;
@@ -482,8 +498,9 @@ export function ShortcutsEditor({
           const name = { show: t("talk.label"), dictate: t("talk.dictateLabel"), do: t("talk.doLabel") }[kind];
           const hint = { show: t("talk.hint"), dictate: t("talk.dictateHint"), do: t("talk.doHint") }[kind];
           const caps = talkKeyName(key);
+          const clash = clashLine(kind, key);
           return (
-            <Row key={kind} id={`${id}-${kind}`} label={name} hint={hint} warning={problem(kind) ?? choices(kind)}>
+            <Row key={kind} id={`${id}-${kind}`} label={name} hint={hint} warning={problem(kind) ?? choices(kind) ?? clash}>
               {keyField({
                 target: kind,
                 caps,
@@ -495,6 +512,7 @@ export function ShortcutsEditor({
                 onCancel: () => void cancelTalkKeyCapture(),
                 onClear: () => void saveTalkKey(kind, "off"),
                 pressText: t("talk.press"),
+                describedBy: clash ? `${id}-${kind}-clash` : undefined,
               })}
             </Row>
           );

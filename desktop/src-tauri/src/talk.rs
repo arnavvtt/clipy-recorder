@@ -11,10 +11,11 @@
 //! capture with its own live transcript.
 //!
 //! Keys (Settings → Shortcuts), one per kind of take:
-//! - Show (Option by default): words and recording.
+//! - Show (Right Option by default on the Mac): words and recording.
 //! - Dictate (Fn by default on the Mac): words only. Flare is off during a
 //!   dictation take, since Control can be the key that starts it.
-//! - Do (no default): say a task and Clipy does it.
+//! - Do (a default in the beta only, `beta_do_key`): say a task and Clipy
+//!   does it.
 //! - Each is one key pressed on its own, or a combination such as Control+D
 //!   (`combo`), which the system's shortcut registry keeps for Clipy.
 //! - Hold a key to talk; letting go stops the take and pastes.
@@ -248,10 +249,11 @@ impl TalkKind {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum TalkKey {
     Off,
-    /// Either Option key, the default. Control was the default briefly but
-    /// clashed with Flare.
-    #[default]
+    /// Either Option key.
     Option,
+    /// The default. Either Option was, until 2026-12-24: pressed twice it also
+    /// opens Claude. Control was, briefly, but clashed with Flare.
+    #[default]
     RightOption,
     /// Either Control key. Holding it during a take is also Flare.
     Control,
@@ -645,11 +647,14 @@ fn stored_key(app: &AppHandle, store_key: &str) -> Option<TalkKey> {
         .and_then(|v| v.as_str().and_then(TalkKey::parse))
 }
 
-/// The Mac's defaults: Option shows, Fn dictates. An install set up when
-/// Control was the Dictate key keeps it (`keep_earlier_dictate_key`).
-pub(crate) const MAC_DEFAULT_KEYS: (TalkKey, TalkKey) = (TalkKey::Option, TalkKey::Fn);
-/// Set once this install's default Dictate key was settled.
+/// The Mac's defaults: Right Option shows, Fn dictates. An install set up when
+/// Option was the Show key or Control the Dictate key keeps it
+/// (`keep_earlier_keys`).
+pub(crate) const MAC_DEFAULT_KEYS: (TalkKey, TalkKey) = (TalkKey::RightOption, TalkKey::Fn);
+/// Which defaults this install was settled for: nothing yet, "fn" (Dictate
+/// moved from Control) or `SETTLED_NOW` (Show moved from Option too).
 const DEFAULTS_STORE: &str = "talk_defaults";
+const SETTLED_NOW: &str = "right_option";
 /// Windows' defaults: Right Shift shows, Right Ctrl dictates. Both are
 /// rarely pressed alone (capitals and one-handed shortcuts use the left
 /// keys, and a letter pressed with either makes the press a shortcut), they
@@ -720,14 +725,15 @@ pub(crate) fn talk_keys(app: &AppHandle) -> (TalkKey, TalkKey) {
     }
 }
 
-/// The Do key in the beta until one is picked. Alone it is hardly ever pressed
-/// on a Mac; on Windows and Linux it is the Show key, so there it is
-/// Ctrl+Shift+Space.
-fn beta_do_key(mac: bool) -> Option<TalkKey> {
+/// The Do key in the beta until one is picked: one key, and none that an app
+/// in the background listens for. Alone, Right Shift is hardly ever pressed on
+/// a Mac; on Windows and Linux it is the Show key, so there it is F9. It was
+/// Ctrl+Shift+Space, which also opens 1Password.
+fn beta_do_key(mac: bool) -> TalkKey {
     if mac {
-        Some(TalkKey::RightShift)
+        TalkKey::RightShift
     } else {
-        TalkKey::parse("Ctrl+Shift+Space")
+        TalkKey::Function(9)
     }
 }
 
@@ -746,17 +752,25 @@ pub(crate) fn resolve_do_key(
         .unwrap_or(TalkKey::Off)
 }
 
-/// What to store as the Dictate key when Control stopped being the Mac's
-/// default: Control for someone who finished setup with it, so an update never
-/// changes the key they hold. A new install, and a key already chosen, stay as
-/// they are.
+/// What to store as the Show and the Dictate key when the Mac's defaults
+/// changed: the earlier default for someone who finished setup with it, so an
+/// update never changes the key they hold. A new install, and a key already
+/// chosen, stay as they are.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn earlier_dictate_key(settled: bool, set_up: bool, chosen: bool) -> Option<TalkKey> {
-    (!settled && set_up && !chosen).then_some(TalkKey::Control)
+fn earlier_keys(
+    settled: Option<&str>,
+    set_up: bool,
+    show_chosen: bool,
+    dictate_chosen: bool,
+) -> (Option<TalkKey>, Option<TalkKey>) {
+    (
+        (settled != Some(SETTLED_NOW) && set_up && !show_chosen).then_some(TalkKey::Option),
+        (settled.is_none() && set_up && !dictate_chosen).then_some(TalkKey::Control),
+    )
 }
 
 #[cfg(target_os = "macos")]
-fn keep_earlier_dictate_key(app: &AppHandle) {
+fn keep_earlier_keys(app: &AppHandle) {
     // A dev build shares the settings file with the release app but cannot tell
     // that setup was finished, so it leaves this to the release app.
     if !crate::onboarding::PERSIST_FLAGS {
@@ -765,15 +779,22 @@ fn keep_earlier_dictate_key(app: &AppHandle) {
     let Ok(store) = app.store(crate::commands::SETTINGS_STORE) else {
         return;
     };
-    let settled = store.get(DEFAULTS_STORE).is_some();
-    if settled {
+    let settled = store.get(DEFAULTS_STORE).and_then(|v| v.as_str().map(String::from));
+    if settled.as_deref() == Some(SETTLED_NOW) {
         return;
     }
-    let chosen = store.get(DICTATE_KEY_STORE).is_some();
-    if let Some(key) = earlier_dictate_key(settled, crate::onboarding::completed(app), chosen) {
-        store.set(DICTATE_KEY_STORE, serde_json::json!(key.as_str()));
+    let (show, dictate) = earlier_keys(
+        settled.as_deref(),
+        crate::onboarding::completed(app),
+        store.get(KEY_STORE).is_some(),
+        store.get(DICTATE_KEY_STORE).is_some(),
+    );
+    for (name, key) in [(KEY_STORE, show), (DICTATE_KEY_STORE, dictate)] {
+        if let Some(key) = key {
+            store.set(name, serde_json::json!(key.as_str()));
+        }
     }
-    store.set(DEFAULTS_STORE, serde_json::json!("fn"));
+    store.set(DEFAULTS_STORE, serde_json::json!(SETTLED_NOW));
     if let Err(err) = store.save() {
         tracing::warn!("the default talk keys were not saved: {err}");
     }
@@ -784,8 +805,7 @@ pub(crate) fn listening_keys(app: &AppHandle) -> [TalkKey; 3] {
     let (show, dictate) = talk_keys(app);
     let chosen = stored_key(app, DO_KEY_STORE).filter(|key| key_allowed_here(*key, TalkKind::Do).is_ok());
     let default = crate::act::settings::ready_by_default(app)
-        .then(|| beta_do_key(cfg!(target_os = "macos")))
-        .flatten();
+        .then(|| beta_do_key(cfg!(target_os = "macos")));
     [
         show,
         dictate,
@@ -919,6 +939,8 @@ pub struct TalkSettingsDto {
     /// `dictation`, or `None` when it could not be read. Anything but
     /// `nothing` opens on top of a Fn take, so Settings says how to change it.
     fn_usage: Option<&'static str>,
+    /// What else answers to these keys while other apps are in front.
+    clashes: Vec<KeyClash>,
     /// A Show take has been pasted at least once, so the recorder stops
     /// introducing it.
     show_used: bool,
@@ -945,8 +967,109 @@ pub fn get_talk_settings(app: AppHandle) -> TalkSettingsDto {
         pause_media: pause_media(&app),
         sounds: sounds_on(&app),
         fn_usage: fn_usage(),
+        clashes: key_clashes(
+            [show, dictate, do_key],
+            combo::not_ours(&app),
+            app_running,
+            filter_keys_on_hold(),
+        ),
         show_used: tip_triggers::show_used(&app),
     }
+}
+
+/// Something that also answers to a talk key, for Settings → Shortcuts to
+/// name. Only what listens in the background counts: an app that uses the key
+/// while it is in front is the user's to see, and so are other dictation apps
+/// (Wispr Flow has Fn), which Clipy Talk takes the place of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct KeyClash {
+    /// `show`, `dictate` or `do`: whose key it is.
+    kind: &'static str,
+    /// `app`: `app` opens with it too. `taken`: some app holds it.
+    /// `filter_keys`: held for 8 seconds, it turns on Windows' Filter Keys.
+    reason: &'static str,
+    app: Option<&'static str>,
+}
+
+/// Mac apps that listen in the background, and the keys they come with. macOS
+/// tells both apps that a shared key is theirs, and never says who else has
+/// it, so they are named here. Their own help pages give the keys. Windows and
+/// Linux refuse a combination another app holds (`combo::not_ours`).
+const BACKGROUND_APPS: [(&std::ffi::CStr, &str, &[&str]); 3] = [
+    // Quick entry: Option pressed twice.
+    (c"com.anthropic.claudefordesktop", "Claude", &["option"]),
+    (c"com.openai.chat", "ChatGPT", &["Alt+Space"]),
+    // The second is its key from macOS 27 on.
+    (c"com.1password.1password", "1Password", &["Meta+Shift+Space", "Meta+Alt+Backslash"]),
+];
+
+/// What else answers to `keys` (show, dictate, do). `held_elsewhere`: the
+/// keys the system would not give Clipy. At most one per key.
+fn key_clashes(
+    keys: [TalkKey; 3],
+    held_elsewhere: [bool; 3],
+    running: impl Fn(&std::ffi::CStr) -> bool,
+    filter_keys: bool,
+) -> Vec<KeyClash> {
+    let mut clashes = Vec::new();
+    for (i, kind) in ["show", "dictate", "do"].into_iter().enumerate() {
+        let app = BACKGROUND_APPS
+            .iter()
+            .find(|(id, _, theirs)| theirs.contains(&keys[i].as_str()) && running(id))
+            .map(|(_, name, _)| *name);
+        let reason = if app.is_some() {
+            "app"
+        } else if held_elsewhere[i] {
+            "taken"
+        // Do is tapped, never held that long.
+        } else if filter_keys && keys[i] == TalkKey::RightShift && kind != "do" {
+            "filter_keys"
+        } else {
+            continue;
+        };
+        clashes.push(KeyClash { kind, reason, app });
+    }
+    clashes
+}
+
+#[cfg(target_os = "macos")]
+fn app_running(bundle_id: &std::ffi::CStr) -> bool {
+    crate::clipboard_history::app_is_running(bundle_id)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn app_running(_: &std::ffi::CStr) -> bool {
+    false
+}
+
+/// Whether holding Right Shift for 8 seconds turns on Filter Keys, which
+/// Windows does unless the user turned that shortcut off.
+#[cfg(target_os = "windows")]
+fn filter_keys_on_hold() -> bool {
+    use windows::Win32::UI::Accessibility::FILTERKEYS;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETFILTERKEYS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    /// From WinUser.h; the crate has no FKF_ constants.
+    const FKF_HOTKEYACTIVE: u32 = 0x4;
+    let size = std::mem::size_of::<FILTERKEYS>() as u32;
+    let mut state = FILTERKEYS { cbSize: size, ..Default::default() };
+    // SAFETY: the system fills in the struct, whose size is given twice.
+    let read = unsafe {
+        SystemParametersInfoW(
+            SPI_GETFILTERKEYS,
+            size,
+            Some(std::ptr::from_mut(&mut state).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    read.is_ok() && state.dwFlags & FKF_HOTKEYACTIVE != 0
+}
+
+#[cfg(not(target_os = "windows"))]
+fn filter_keys_on_hold() -> bool {
+    false
 }
 
 // Off the main thread, which registering a combination waits for.
@@ -1033,8 +1156,8 @@ pub(crate) fn forget_keys<R: tauri::Runtime>(store: &tauri_plugin_store::Store<R
     for key in [KEY_STORE, DICTATE_KEY_STORE, DO_KEY_STORE] {
         store.delete(key);
     }
-    // Asked for, so `keep_earlier_dictate_key` must not bring Control back.
-    store.set(DEFAULTS_STORE, serde_json::json!("fn"));
+    // Asked for, so `keep_earlier_keys` must not bring the old ones back.
+    store.set(DEFAULTS_STORE, serde_json::json!(SETTLED_NOW));
 }
 
 /// Whether talk is built here: macOS, and the official Windows app. Clipy
@@ -1314,7 +1437,7 @@ pub fn init(app: &AppHandle) {
         if sounds_on(app) {
             crate::sound_cue::preload();
         }
-        keep_earlier_dictate_key(app);
+        keep_earlier_keys(app);
         mac::init(app);
     }
     #[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -2033,6 +2156,9 @@ pub(crate) mod combo {
     /// start a take at once.
     const SETTLE: Duration = Duration::from_secs(1);
 
+    /// Do's place in `listening_keys`' order.
+    const DO: usize = 2;
+
     /// The registered combination of each kind, in `listening_keys`' order.
     static HELD: Mutex<[Option<(Shortcut, Instant)>; 3]> = Mutex::new([None; 3]);
     static DOWN: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
@@ -2075,6 +2201,30 @@ pub(crate) mod combo {
         }
     }
 
+    /// What the registry keeps for kind `i`: its combination, or, off the Mac,
+    /// Do's F-key. An F-key is still read from the keyboard like any single
+    /// key, but the app in front must not get it too: Do is about to work in
+    /// that app, where F9 can set a breakpoint or recalculate a sheet.
+    pub(super) fn kept(i: usize, key: TalkKey, mac: bool) -> Option<Shortcut> {
+        match key {
+            TalkKey::Function(n) if i == DO && !mac => {
+                format!("F{n}").parse().ok().map(|code| Shortcut::new(None, code))
+            }
+            key => shortcut(key),
+        }
+    }
+
+    fn kept_here(keys: [TalkKey; 3]) -> [Option<Shortcut>; 3] {
+        std::array::from_fn(|i| kept(i, keys[i], cfg!(target_os = "macos")))
+    }
+
+    /// The kinds whose key the system would not give Clipy: another app has it.
+    pub(super) fn not_ours(app: &AppHandle) -> [bool; 3] {
+        let wanted = kept_here(super::listening_keys(app));
+        let held = HELD.lock();
+        std::array::from_fn(|i| wanted[i].is_some() && held[i].is_none())
+    }
+
     fn is_function_key(code: Code) -> bool {
         use Code::*;
         matches!(
@@ -2102,13 +2252,15 @@ pub(crate) mod combo {
         None
     }
 
-    /// Registers exactly the combinations that listen now. A changed key, or
-    /// Do turned off, gives the old one back to other apps. After launch, never
+    /// Registers exactly the combinations that listen now, and Do's F-key
+    /// (`kept`). A changed key, or Do turned off, gives the old one back to
+    /// other apps. After launch, never
     /// call it on the main thread: registering waits for that thread, and so
     /// would a second caller waiting for `SYNCING` there.
     pub(crate) fn sync(app: &AppHandle) -> Result<(), String> {
         let _one = SYNCING.lock();
-        let wanted = super::listening_keys(app).map(shortcut);
+        let listening = super::listening_keys(app);
+        let wanted = kept_here(listening);
         let mut result = Ok(());
         // Give back first: one kind may take what another let go.
         for (i, want) in wanted.iter().enumerate() {
@@ -2130,7 +2282,10 @@ pub(crate) mod combo {
                 Ok(()) => HELD.lock()[i] = Some((keys, Instant::now())),
                 Err(err) => {
                     tracing::warn!("talk key combination unavailable: {err}");
-                    result = Err(crate::i18n::t("errors.talkComboTaken"));
+                    // An F-key works without it; Settings says another app has it.
+                    if matches!(listening[i], TalkKey::Combo(_)) {
+                        result = Err(crate::i18n::t("errors.talkComboTaken"));
+                    }
                 }
             }
         }
@@ -5271,14 +5426,65 @@ mod tests {
         // Option holds Right Option too.
         assert_eq!(resolve_do_key(true, Some(TalkKey::RightOption), None, others), TalkKey::Off);
         // The beta has one, which gives way like any other.
-        let mac = beta_do_key(true);
+        let mac = Some(beta_do_key(true));
         assert_eq!(resolve_do_key(true, None, mac, MAC_DEFAULT_KEYS), TalkKey::RightShift);
         assert_eq!(resolve_do_key(false, None, mac, MAC_DEFAULT_KEYS), TalkKey::Off);
         assert_eq!(resolve_do_key(true, Some(TalkKey::Off), mac, MAC_DEFAULT_KEYS), TalkKey::Off, "cleared");
         assert_eq!(resolve_do_key(true, None, mac, (TalkKey::RightShift, TalkKey::Fn)), TalkKey::Off);
         let pc = beta_do_key(false);
-        assert_eq!(resolve_do_key(true, None, pc, WINDOWS_DEFAULT_KEYS).as_str(), "Ctrl+Shift+Space");
-        assert_eq!(combo::refusal(pc.unwrap(), TalkKind::Do), None);
+        assert_eq!(resolve_do_key(true, None, Some(pc), WINDOWS_DEFAULT_KEYS), TalkKey::Function(9));
+        assert!(win_allowed(pc));
+    }
+
+    #[test]
+    fn the_app_in_front_does_not_get_the_do_f_key() {
+        use tauri_plugin_global_shortcut::{Code, Modifiers, Shortcut};
+        let f9 = TalkKey::Function(9);
+        assert_eq!(combo::kept(2, f9, false), Some(Shortcut::new(None, Code::F9)));
+        assert_eq!(combo::kept(2, TalkKey::Function(20), false), Some(Shortcut::new(None, Code::F20)));
+        // The Mac, the other kinds and the other single keys as before.
+        assert_eq!(combo::kept(2, f9, true), None);
+        assert_eq!(combo::kept(0, f9, false), None);
+        assert_eq!(combo::kept(2, TalkKey::RightShift, false), None);
+        let control_d = TalkKey::parse("Ctrl+KeyD").unwrap();
+        for i in 0..3 {
+            assert_eq!(
+                combo::kept(i, control_d, true),
+                Some(Shortcut::new(Some(Modifiers::CONTROL), Code::KeyD))
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_another_app_listens_for_is_named() {
+        let of = |keys, held, running: &[&std::ffi::CStr], filter| {
+            key_clashes(keys, held, |id| running.contains(&id), filter)
+                .into_iter()
+                .map(|c| (c.kind, c.reason, c.app))
+                .collect::<Vec<_>>()
+        };
+        let free = [false; 3];
+        let claude = c"com.anthropic.claudefordesktop";
+        let old_mac = [TalkKey::Option, TalkKey::Fn, TalkKey::RightShift];
+        assert_eq!(of(old_mac, free, &[claude], false), [("show", "app", Some("Claude"))]);
+        assert_eq!(of(old_mac, free, &[], false), [], "Claude is not running");
+        let mac = [MAC_DEFAULT_KEYS.0, MAC_DEFAULT_KEYS.1, beta_do_key(true)];
+        assert_eq!(of(mac, free, &[claude], false), []);
+        // A combination, in the one spelling it is stored in.
+        let space = |keys| [TalkKey::Off, TalkKey::Off, TalkKey::parse(keys).unwrap()];
+        assert_eq!(of(space("Alt+Space"), free, &[c"com.openai.chat"], false), [("do", "app", Some("ChatGPT"))]);
+        for (_, _, theirs) in BACKGROUND_APPS {
+            for key in theirs {
+                assert_eq!(TalkKey::parse(key).map(TalkKey::as_str), Some(*key));
+            }
+        }
+        // Windows: Right Shift is held to show, and F9 may be another app's.
+        let pc = [WINDOWS_DEFAULT_KEYS.0, WINDOWS_DEFAULT_KEYS.1, beta_do_key(false)];
+        assert_eq!(of(pc, free, &[], true), [("show", "filter_keys", None)]);
+        assert_eq!(of(pc, free, &[], false), [], "its shortcut is turned off");
+        assert_eq!(of(pc, [false, false, true], &[], false), [("do", "taken", None)]);
+        let tapped = [TalkKey::Off, TalkKey::RightControl, TalkKey::RightShift];
+        assert_eq!(of(tapped, free, &[], true), []);
     }
 
     #[test]
@@ -5913,13 +6119,13 @@ mod tests {
     }
 
     #[test]
-    fn option_shows_and_fn_dictates_by_default() {
+    fn right_option_shows_and_fn_dictates_by_default() {
         assert_eq!(
             resolve_keys_from(None, None, MAC_DEFAULT_KEYS),
-            (TalkKey::Option, TalkKey::Fn)
+            (TalkKey::RightOption, TalkKey::Fn)
         );
         #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-        assert_eq!(resolve_keys(None, None), (TalkKey::Option, TalkKey::Fn));
+        assert_eq!(resolve_keys(None, None), (TalkKey::RightOption, TalkKey::Fn));
         #[cfg(target_os = "linux")]
         assert_eq!(resolve_keys(None, None), LINUX_DEFAULT_KEYS);
         // Someone who made Fn their show key keeps it; dictation steps aside.
@@ -5976,8 +6182,8 @@ mod tests {
         // Option and Right Option are Mac keys, so this uses the Mac's
         // defaults whatever platform the tests run on.
         assert_eq!(
-            resolve_keys_from(None, Some(TalkKey::RightOption), MAC_DEFAULT_KEYS),
-            (TalkKey::Option, TalkKey::Off)
+            resolve_keys_from(None, Some(TalkKey::Option), MAC_DEFAULT_KEYS),
+            (TalkKey::RightOption, TalkKey::Off)
         );
         assert_eq!(
             resolve_keys_from(Some(TalkKey::RightOption), Some(TalkKey::Option), MAC_DEFAULT_KEYS),
@@ -6219,11 +6425,14 @@ mod tests {
     }
 
     #[test]
-    fn an_update_keeps_control_for_people_who_dictate_with_it() {
-        assert_eq!(earlier_dictate_key(false, true, false), Some(TalkKey::Control));
-        assert_eq!(earlier_dictate_key(false, false, false), None, "a new install gets Fn");
-        assert_eq!(earlier_dictate_key(false, true, true), None, "a chosen key stays");
-        assert_eq!(earlier_dictate_key(true, true, false), None, "asked once, so a reset gives Fn");
+    fn an_update_never_changes_the_key_someone_holds() {
+        let (option, control) = (Some(TalkKey::Option), Some(TalkKey::Control));
+        assert_eq!(earlier_keys(None, true, false, false), (option, control));
+        assert_eq!(earlier_keys(Some("fn"), true, false, false), (option, None), "Fn is settled");
+        assert_eq!(earlier_keys(None, false, false, false), (None, None), "a new install gets the new ones");
+        assert_eq!(earlier_keys(None, true, true, true), (None, None), "a chosen key stays");
+        assert_eq!(earlier_keys(Some("fn"), true, true, false), (None, None), "so does a cleared one");
+        assert_eq!(earlier_keys(Some(SETTLED_NOW), true, false, false), (None, None), "a reset gives the new ones");
     }
 
     #[test]
@@ -6290,8 +6499,8 @@ mod tests {
     }
 
     #[test]
-    fn option_is_the_default_talk_key() {
-        assert_eq!(TalkKey::default(), TalkKey::Option);
+    fn right_option_is_the_default_talk_key() {
+        assert_eq!(TalkKey::default(), TalkKey::RightOption);
     }
 
     #[test]

@@ -1162,10 +1162,15 @@
         "right_shift": "Right Shift"
       },
       "howToWindows": "Hold to dictate, or press twice for hands-free. Esc cancels.",
-      "howToWindowsMore": "For hands-free you can also hold the key and press Space (this does not work with Ctrl or a combination). Clipy Talk uses the transcription model from Settings, Transcription.",
+      "howToWindowsMore": "For hands-free you can also hold the key and press Space (this does not work with Ctrl or a combination). Clipy Talk uses the transcription model from Settings, Transcription. On many laptops, hold Fn to press F1 to F12.",
       "doLabel": "Do a task",
       "doHint": "Tap it and say what you want done. Clipy starts when you pause, then listens for the next task. Tap again to finish. Or hold the key while you talk.",
-      "orPick": "Or pick one:"
+      "orPick": "Or pick one:",
+      "clash": {
+        "app": "{app} also opens with {key} while it is running. Pick another key here, or change it in {app}.",
+        "taken": "Another app is using {key} too. Pick another key.",
+        "filterKeys": "Windows can turn on Filter Keys when you hold {key} for 8 seconds, which slows down typing. For longer takes, press it twice instead of holding it, or pick another key."
+      }
     },
     "needsModifier": "Add Command, Control or Option to that key.",
     "needsModifierPc": "Add Ctrl or Alt to that key.",

@@ -1562,6 +1562,13 @@ export type TalkKind = "show" | "dictate" | "do";
 /** What macOS does on a Fn press; anything but "nothing" opens over a Fn take. */
 export type FnUsage = "nothing" | "input_source" | "emoji" | "dictation";
 
+/** `app`: `app` opens with the key too. `taken`: some app holds it. `filter_keys`: held long, it turns on Windows' Filter Keys. */
+export interface TalkKeyClash {
+  kind: TalkKind;
+  reason: "app" | "taken" | "filter_keys";
+  app: string | null;
+}
+
 export interface TalkSettingsDto {
   /** False where talk is not built (or not usable: Wayland on Linux). */
   supported: boolean;
@@ -1575,7 +1582,7 @@ export interface TalkSettingsDto {
   key: TalkKey;
   /** The dictate key: words only. */
   dictateKey: TalkKey;
-  /** The Do key: say a task and Clipy does it. No default. */
+  /** The Do key: say a task and Clipy does it. A default in the beta only. */
   doKey: TalkKey;
   /** Do is turned on (Settings, Do), so its key can be set. */
   doOn: boolean;
@@ -1584,6 +1591,8 @@ export interface TalkSettingsDto {
   /** Play a sound when a take starts, ends or is thrown away. On by default. */
   sounds: boolean;
   fnUsage: FnUsage | null;
+  /** What else answers to these keys while other apps are in front, at most one per key. */
+  clashes: TalkKeyClash[];
   /** A Show take has been pasted at least once. */
   showUsed: boolean;
 }

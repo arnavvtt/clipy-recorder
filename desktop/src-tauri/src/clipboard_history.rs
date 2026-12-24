@@ -2179,6 +2179,12 @@ pub fn hide_clipboard_history(app: AppHandle) {
     return_focus(&app);
 }
 
+/// Whether an app is running, by its bundle id.
+#[cfg(target_os = "macos")]
+pub(crate) fn app_is_running(bundle_id: &std::ffi::CStr) -> bool {
+    platform::is_running(bundle_id)
+}
+
 /// Clipboard managers that ship on ⇧⌘V. When two apps register the same
 /// global key only one of them receives it, and macOS reports success to
 /// both, so Settings names the other app rather than promise the key works.
