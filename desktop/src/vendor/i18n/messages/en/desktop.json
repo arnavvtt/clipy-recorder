@@ -769,7 +769,7 @@
         "title": "Clipy cloud",
         "body": "Clipy's cloud speech models. Better with names and accents. Nothing to set up.",
         "detail": "Sends your audio and your dictionary words to Clipy. You need to be signed in.",
-        "more": "This covers Clipy Talk, Clipy Show and recordings. Their audio goes through Clipy to Deepgram or Microsoft, which transcribe it. Video and screenshots stay on this {device}."
+        "more": "This covers Clipy Talk, Clipy Show and recordings. Clipy Talk sends its audio to ElevenLabs, or through Clipy to Microsoft or Deepgram. The rest goes through Clipy to Deepgram. Video and screenshots stay on this {device}."
       },
       "key": {
         "title": "Your own key",
