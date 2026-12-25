@@ -131,6 +131,15 @@ validator is MIT. Read it at [arecformat.org](https://arecformat.org).
   also goes to Clipy for the transcript and is deleted once it is done.
 - With Clipy Local, nothing leaves your computer unless you add a model
   provider yourself.
+- In a cloud session, after you sign in, the plugin saves the key and sets it
+  as `CLIPY_API_KEY` for that session, so the Clipy CLI that Claude runs can
+  read a private recording. The plugin sends it only to `clipy.online`. If you set
+  `CLIPY_API_KEY` yourself, the plugin uses yours and does not replace it.
+- Programs it starts on your computer: the Clipy CLI (through your login shell
+  on a Mac, or `cmd` on Windows, when `clipy` is not on the PATH). On a Mac it
+  also runs the system's `lsappinfo` to learn which app Claude Code is in, and
+  asks Clipy for the list of screens and open windows, only to pick the screen
+  to record. The plugin doesn't send that list anywhere.
 - The normal Clipy recording indicator is visible the whole time.
 - What the plugin downloads, and from where: when the Clipy CLI is not
   installed, `npx -y @clipy/cli@0.25.0` fetches that exact version from the
@@ -159,3 +168,5 @@ claude --plugin-dir plugins/clipy-record
   [plugins/watch](../watch/README.md).
 - Something not working? Run `clipy doctor`, or
   [open an issue](https://github.com/clipy-recorder/clipy/issues/new?template=bug_report.yml).
+- Help: [clipy.online/support](https://clipy.online/support).
+  [Privacy policy](https://clipy.online/privacy). [Terms](https://clipy.online/terms).

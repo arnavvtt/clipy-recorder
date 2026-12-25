@@ -25,6 +25,14 @@ Then, in any Claude Code session on your Mac or PC:
 Claude starts recording. Show it the problem and talk it through, then type
 `stop`. Type `cancel` instead to throw the recording away.
 
+More things to show it:
+
+```text
+/record make the settings page look like the design I'm about to show you
+/record write a how-to guide for the steps I'm about to do
+/record turn this into a bug report with steps to reproduce
+```
+
 The full name of the command is `/record:record`, if another plugin also has a
 `/record`. You can also hand Claude a recording you already made in Clipy:
 `/record <path to recording.arec>`.
@@ -86,5 +94,8 @@ longer (up to 29 minutes).
 - Let your AI agents watch videos too: the `watch` plugin in this marketplace.
 - The AREC format: [arecformat.org](https://arecformat.org)
 - Something not working? Run `clipy doctor`.
+
+Help: [clipy.online/support](https://clipy.online/support).
+[Privacy policy](https://clipy.online/privacy). [Terms](https://clipy.online/terms).
 
 License: Apache-2.0.

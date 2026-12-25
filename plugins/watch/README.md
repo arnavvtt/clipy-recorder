@@ -137,4 +137,7 @@ recordings, is free to start with a 7-day free trial, no card.
   features: without a Clipy account it shows `FAIL auth` and suggests
   `clipy login`. `/watch` does not need that unless you use `--sync`.
 
+Help: [clipy.online/support](https://clipy.online/support).
+[Privacy policy](https://clipy.online/privacy). [Terms](https://clipy.online/terms).
+
 License: Apache-2.0.
